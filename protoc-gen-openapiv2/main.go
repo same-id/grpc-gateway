@@ -56,6 +56,7 @@ var (
 	useProto3FieldSemantics         = flag.Bool("use_proto3_field_semantics", false, "if set, uses proto3 field semantics for the OpenAPI schema. This means that fields are required by default.")
 	generateXGoType                 = flag.Bool("generate_x_go_type", false, "if set, generates x-go-type extension using the go_package option from proto files")
 	ignoreGoPackageOption           = flag.Bool("ignore_go_package_option", false, "if set, tolerates proto files that don't declare a go_package option by synthesizing a placeholder import path instead of erroring. protoc-gen-openapiv2 never emits Go source, so this is normally safe; the one exception is when generate_x_go_type is also enabled, in which case the synthesized placeholder (not a real Go import path) will appear in the generated x-go-type extension for files that used this fallback.")
+	useWriteOnlyExtension           = flag.Bool("use_write_only_extension", false, "if sets the x-writeOnly extension if field is annotated as INPUT_ONLY.")
 
 	_ = flag.Bool("logtostderr", false, "Legacy glog compatibility. This flag is a no-op, you can safely remove it")
 )
@@ -185,6 +186,7 @@ func main() {
 	reg.SetEnableFieldDeprecation(*enableFieldDeprecation)
 	reg.SetExpandSlashedPathPatterns(*expandSlashedPathPatterns)
 	reg.SetGenerateXGoType(*generateXGoType)
+	reg.SetUseWriteOnlyExtension(*useWriteOnlyExtension)
 
 	if err := reg.SetRepeatedPathParamSeparator(*repeatedPathParamSeparator); err != nil {
 		emitError(err)
