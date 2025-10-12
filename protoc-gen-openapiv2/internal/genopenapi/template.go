@@ -23,6 +23,7 @@ import (
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/descriptor"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/internal/httprule"
 	openapi_options "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options"
+	"github.com/jinzhu/inflection"
 	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/genproto/googleapis/api/visibility"
 	"google.golang.org/grpc/grpclog"
@@ -1628,6 +1629,34 @@ func partsToRegexpMap(parts []string) map[string]string {
 	return regExps
 }
 
+func simplifyPathSubparts(subpartsJoined string, useJSONNamesForFields bool) (string, []string) {
+	pathSubparts := strings.Split(subpartsJoined, "/")
+	paramReplacements := []string{}
+	lastPart := ""
+	newPathSubparts := []string{}
+	for _, subpart := range pathSubparts {
+		if subpart != "*" {
+			newPathSubparts = append(newPathSubparts, subpart)
+			lastPart = subpart
+			continue
+		}
+		if lastPart != "" {
+			lastPart = casing.ToSnakeCase(lastPart)
+			lastPart = inflection.Singular(lastPart)
+			paramReplacement := lastPart + "_id" // XXX - Not sure if _id suffix is appropriate in all cases
+			if useJSONNamesForFields {
+				paramReplacement = casing.JSONCamelCase(paramReplacement)
+			}
+			paramReplacements = append(paramReplacements, paramReplacement)
+			newPathSubparts = append(newPathSubparts, "{"+paramReplacement+"}")
+			lastPart = ""
+		} else {
+			panic(fmt.Sprintf("Unexpected '*' in path subparts: %s", subpartsJoined))
+		}
+	}
+	return strings.Join(newPathSubparts, "/"), paramReplacements
+}
+
 func renderServiceTags(services []*descriptor.Service, reg *descriptor.Registry) ([]openapiTagObject, error) {
 	var tags []openapiTagObject
 	for _, svc := range services {
@@ -1918,45 +1947,67 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					if regExp, ok := pathParamRegexpMap[parameterString]; ok {
 						pattern = regExp
 					}
+					paramReplacements := []string{}
 					fc := getFieldConfiguration(reg, parameter.Target)
 					if fc != nil {
 						pathParamName := fc.GetPathParamName()
 						if pathParamName != "" && pathParamName != parameterString {
-							pathParamNames["{"+parameterString+"}"] = "{" + pathParamName + "}"
-							parameterString, _, _ = strings.Cut(pathParamName, "=")
+							// pathParamNames must be keyed by the placeholder emitted in the
+							// rendered path (the field's camelCase JSON name when
+							// useJSONNamesForFields is set) rather than the snake_case LHS of
+							// path_param_name.
+							renamedParam, subpartsJoined, found := strings.Cut(pathParamName, "=")
+							if found && reg.GetUseSimplePathParams() {
+								var newPathSubparts string
+								newPathSubparts, paramReplacements = simplifyPathSubparts(subpartsJoined, reg.GetUseJSONNamesForFields())
+								pathParamNames["{"+parameterString+"}"] = newPathSubparts
+							} else {
+								pathParamNames["{"+parameterString+"}"] = "{" + pathParamName + "}"
+							}
+							parameterString = renamedParam
 						}
 					}
-
 					// verify if the parameter is deprecated, either via proto or annotation
 					protoDeprecated := parameter.Target.GetOptions().GetDeprecated() && reg.GetEnableFieldDeprecation()
 					annotationDeprecated := fc.GetDeprecated()
 					deprecated := protoDeprecated || annotationDeprecated
 
-					parameters = append(parameters, openapiParameterObject{
-						Name:        parameterString,
-						Description: desc,
-						In:          "path",
-						Required:    true,
-						Deprecated:  deprecated,
-						Default:     defaultValue,
-						XExample:    example,
-						// Parameters in gRPC-Gateway can only be strings?
-						Type:             paramType,
-						Format:           paramFormat,
-						Enum:             enumNames,
-						Items:            items,
-						CollectionFormat: collectionFormat,
-						MinItems:         minItems,
-						Pattern:          pattern,
-						MultipleOf:       schema.MultipleOf,
-						Maximum:          schema.Maximum,
-						ExclusiveMaximum: schema.ExclusiveMaximum,
-						Minimum:          schema.Minimum,
-						ExclusiveMinimum: schema.ExclusiveMinimum,
-						MaxLength:        schema.MaxLength,
-						MinLength:        schema.MinLength,
-						extensions:       extensions,
-					})
+					if len(paramReplacements) > 0 {
+						for _, parameterReplacement := range paramReplacements {
+							parameters = append(parameters, openapiParameterObject{
+								Name:     parameterReplacement,
+								In:       "path",
+								Required: true,
+								Type:     "string",
+							})
+						}
+					} else {
+						parameters = append(parameters, openapiParameterObject{
+							Name:        parameterString,
+							Description: desc,
+							In:          "path",
+							Required:    true,
+							Deprecated:  deprecated,
+							Default:     defaultValue,
+							XExample:    example,
+							// Parameters in gRPC-Gateway can only be strings?
+							Type:             paramType,
+							Format:           paramFormat,
+							Enum:             enumNames,
+							Items:            items,
+							CollectionFormat: collectionFormat,
+							MinItems:         minItems,
+							Pattern:          pattern,
+							MultipleOf:       schema.MultipleOf,
+							Maximum:          schema.Maximum,
+							ExclusiveMaximum: schema.ExclusiveMaximum,
+							Minimum:          schema.Minimum,
+							ExclusiveMinimum: schema.ExclusiveMinimum,
+							MaxLength:        schema.MaxLength,
+							MinLength:        schema.MinLength,
+							extensions:       extensions,
+						})
+					}
 				}
 				// Now check if there is a body parameter
 				if b.Body != nil {

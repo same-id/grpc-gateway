@@ -84,7 +84,8 @@ def _run_proto_gen_openapi(
         preserve_rpc_order,
         generate_x_go_type,
         ignore_go_package_option,
-        use_write_only_extension):
+        use_write_only_extension,
+        use_simple_path_params):
     args = actions.args()
 
     args.add("--plugin", "protoc-gen-openapiv2=%s" % protoc_gen_openapiv2.path)
@@ -179,6 +180,9 @@ def _run_proto_gen_openapi(
 
     if use_write_only_extension:
         args.add("--openapiv2_opt", "use_write_only_extension=true")
+
+    if use_simple_path_params:
+        args.add("--openapiv2_opt", "use_simple_path_params=true")
 
     args.add("--openapiv2_opt", "repeated_path_param_separator=%s" % repeated_path_param_separator)
 
@@ -295,6 +299,7 @@ def _proto_gen_openapi_impl(ctx):
                     generate_x_go_type = ctx.attr.generate_x_go_type,
                     ignore_go_package_option = ctx.attr.ignore_go_package_option,
                     use_write_only_extension = ctx.attr.use_write_only_extension,
+                    use_simple_path_params = ctx.attr.use_simple_path_params,
                 ),
             ),
         ),
@@ -490,6 +495,7 @@ protoc_gen_openapiv2 = rule(
             default = False,
             mandatory = False,
             doc = "Generate x-go-type extension using the go_package option from proto files",
+        ),
         "use_write_only_extension": attr.bool(
             default = False,
             mandatory = False,
@@ -502,6 +508,18 @@ protoc_gen_openapiv2 = rule(
             doc = "if set, tolerates proto files that don't declare a go_package option by" +
                   " synthesizing a placeholder import path instead of erroring. See the" +
                   " ignore_go_package_option flag in protoc-gen-openapiv2 for details.",
+        ),
+        "use_simple_path_params": attr.bool(
+            default = False,
+            mandatory = False,
+            doc = "if set, will use simple path params. e.g." +
+                  " /v1/example/projects/{projectId}/locations/{locationId}/rest" +
+                  " instead of /v1/{name=projects/*/locations/*}/rest.",
+        ),
+        "_protoc": attr.label(
+            default = "@com_google_protobuf//:protoc",
+            executable = True,
+            cfg = "exec",
         ),
         "_well_known_protos": attr.label(
             default = "@com_google_protobuf//:well_known_type_protos",

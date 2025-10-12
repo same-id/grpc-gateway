@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/google/go-cmp v0.7.0
+	github.com/jinzhu/inflection v1.0.0
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/text v0.45.0
 	google.golang.org/genproto/googleapis/api v0.0.0-20261221170044-6871568f69e5
