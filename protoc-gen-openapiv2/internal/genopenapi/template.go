@@ -2190,6 +2190,11 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 								newPathCount += 1
 								newPathElement = firstPathParameter.Name + pathParamUniqueSuffixDeliminator + strconv.Itoa(newPathCount)
 								newPath = strings.ReplaceAll(path, "{"+firstPathParameter.Name+"}", "{"+newPathElement+"}")
+								newPath = strings.ReplaceAll(newPath, "{"+firstPathParameter.Name+"=", "{"+newPathElement+"=")
+								if newPath == path {
+									grpclog.Errorf("Duplicate mapping for path %s %s", b.HTTPMethod, path)
+									break
+								}
 
 								if newPathItemObject, ok := getPathItemObject(*paths, newPath); ok {
 									existingOperationObject = operationFunc(&newPathItemObject)
@@ -2197,11 +2202,13 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 									existingOperationObject = nil
 								}
 							}
-							// update the pathItemObject we are adding to with the new path
-							pathItemObject, _ = getPathItemObject(*paths, newPath)
-							firstPathParameter.Name = newPathElement
-							path = newPath
-							parameters[firstParamIndex] = *firstPathParameter
+							if newPath != path {
+								// update the pathItemObject we are adding to with the new path
+								pathItemObject, _ = getPathItemObject(*paths, newPath)
+								firstPathParameter.Name = newPathElement
+								path = newPath
+								parameters[firstParamIndex] = *firstPathParameter
+							}
 						}
 					}
 				}

@@ -10742,6 +10742,146 @@ func TestRenderServicesWithSimplePathParamsMultiWordField(t *testing.T) {
 	}
 }
 
+func TestRenderServicesDuplicatePathWithPatternedPathParamName(t *testing.T) {
+	jsonSchema := &openapi_options.JSONSchema{
+		FieldConfiguration: &openapi_options.JSONSchema_FieldConfiguration{
+			PathParamName: "name=vaults/*/policy/versions/*",
+		},
+	}
+	fieldOptions := new(descriptorpb.FieldOptions)
+	proto.SetExtension(fieldOptions, openapi_options.E_Openapiv2Field, jsonSchema)
+
+	reqDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("GetVaultPolicyRequest"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:    proto.String("name"),
+				Type:    descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number:  proto.Int32(1),
+				Options: fieldOptions,
+			},
+		},
+	}
+	resDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("GetVaultPolicyResponse"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:   proto.String("field"),
+				Type:   descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number: proto.Int32(1),
+			},
+		},
+	}
+	meth := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("GetVaultPolicy"),
+		InputType:  proto.String("GetVaultPolicyRequest"),
+		OutputType: proto.String("GetVaultPolicyResponse"),
+	}
+	svc := &descriptorpb.ServiceDescriptorProto{
+		Name:   proto.String("Policies"),
+		Method: []*descriptorpb.MethodDescriptorProto{meth},
+	}
+	reqMsg := &descriptor.Message{DescriptorProto: reqDesc}
+	resMsg := &descriptor.Message{DescriptorProto: resDesc}
+	reqField := &descriptor.Field{
+		Message:              reqMsg,
+		FieldDescriptorProto: reqMsg.GetField()[0],
+	}
+	resField := &descriptor.Field{
+		Message:              resMsg,
+		FieldDescriptorProto: resMsg.GetField()[0],
+	}
+	reqField.JsonName = proto.String("name")
+	resField.JsonName = proto.String("field")
+	reqMsg.Fields = []*descriptor.Field{reqField}
+	resMsg.Fields = []*descriptor.Field{resField}
+
+	pathParam := descriptor.Parameter{
+		FieldPath: descriptor.FieldPath([]descriptor.FieldPathComponent{
+			{Name: "name", Target: reqField},
+		}),
+		Target: reqField,
+	}
+
+	file := descriptor.File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+			Package:        proto.String("example"),
+			Name:           proto.String("policies.proto"),
+			MessageType:    []*descriptorpb.DescriptorProto{reqDesc, resDesc},
+			Service:        []*descriptorpb.ServiceDescriptorProto{svc},
+			Options: &descriptorpb.FileOptions{
+				GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+			},
+		},
+		GoPkg: descriptor.GoPackage{
+			Path: "example.com/path/to/example/example.pb",
+			Name: "example_pb",
+		},
+		Messages: []*descriptor.Message{reqMsg, resMsg},
+		Services: []*descriptor.Service{
+			{
+				ServiceDescriptorProto: svc,
+				Methods: []*descriptor.Method{
+					{
+						MethodDescriptorProto: meth,
+						RequestType:           reqMsg,
+						ResponseType:          resMsg,
+						Bindings: []*descriptor.Binding{
+							{
+								Index:      0,
+								HTTPMethod: "GET",
+								PathTmpl: httprule.Template{
+									Version:  1,
+									OpCodes:  []int{0, 0},
+									Template: "/v1alpha2/{name=vaults/*/policy/versions/*}",
+								},
+								PathParams: []descriptor.Parameter{pathParam},
+							},
+							{
+								Index:      1,
+								HTTPMethod: "GET",
+								PathTmpl: httprule.Template{
+									Version:  1,
+									OpCodes:  []int{0, 0},
+									Template: "/v1alpha2/{name=vaults/*/policy}",
+								},
+								PathParams: []descriptor.Parameter{pathParam},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	reg := descriptor.NewRegistry()
+	reg.SetUseJSONNamesForFields(true)
+	if err := reg.Load(reqFromFile(&file)); err != nil {
+		t.Fatalf("failed to reg.Load(): %v", err)
+	}
+	result, err := applyTemplate(param{File: crossLinkFixture(&file), reg: reg})
+	if err != nil {
+		t.Fatalf("applyTemplate() failed with %v; want success", err)
+	}
+
+	firstPath := "/v1alpha2/{name=vaults/*/policy/versions/*}"
+	secondPath := "/v1alpha2/{name" + pathParamUniqueSuffixDeliminator + "1=vaults/*/policy/versions/*}"
+	if got, want := len(GetPaths(result)), 2; got != want {
+		t.Fatalf("Results path length differed, got %d (%v) want %d", got, GetPaths(result), want)
+	}
+	if op := result.getPathItemObject(firstPath).Get; op == nil {
+		t.Fatalf("Missing expected first path %s", firstPath)
+	}
+	secondOp := result.getPathItemObject(secondPath).Get
+	if secondOp == nil {
+		t.Fatalf("Missing expected deduplicated path %s (got %v)", secondPath, GetPaths(result))
+	}
+	if got, want := secondOp.Parameters[0].Name, "name"+pathParamUniqueSuffixDeliminator+"1"; got != want {
+		t.Fatalf("Wrong deduplicated path parameter name, got %s want %s", got, want)
+	}
+}
+
 func TestRenderServicesWithColonInPath(t *testing.T) {
 	jsonSchema := &openapi_options.JSONSchema{
 		FieldConfiguration: &openapi_options.JSONSchema_FieldConfiguration{
