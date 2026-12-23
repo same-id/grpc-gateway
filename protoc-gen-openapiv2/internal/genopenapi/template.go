@@ -1629,11 +1629,224 @@ func partsToRegexpMap(parts []string) map[string]string {
 	return regExps
 }
 
-func simplifyPathSubparts(subpartsJoined string, useJSONNamesForFields bool) (string, []string) {
+func partsToTemplateMap(parts []string) map[string]string {
+	templates := make(map[string]string)
+	for _, part := range parts {
+		if submatch := canRegexp.FindStringSubmatch(part); len(submatch) > 2 {
+			if strings.HasPrefix(submatch[2], "=") {
+				templates[submatch[1]] = submatch[2][1:]
+			}
+		}
+	}
+	return templates
+}
+
+func canSimplifyPathSubparts(subpartsJoined string) bool {
 	pathSubparts := strings.Split(subpartsJoined, "/")
-	paramReplacements := []string{}
+	hasWildcard := false
+	lastPart := ""
+	for _, subpart := range pathSubparts {
+		if subpart != "*" {
+			lastPart = subpart
+			continue
+		}
+		if lastPart == "" {
+			return false
+		}
+		hasWildcard = true
+		lastPart = ""
+	}
+	return hasWildcard
+}
+
+func extractFieldExampleParts(subpartsJoined string, rawExample RawExample) []string {
+	if len(rawExample) == 0 {
+		return nil
+	}
+	var exampleStr string
+	if err := json.Unmarshal(rawExample, &exampleStr); err != nil {
+		return nil
+	}
+	tmplSegs := strings.Split(subpartsJoined, "/")
+	exSegs := strings.Split(exampleStr, "/")
+	if len(tmplSegs) != len(exSegs) {
+		return nil
+	}
+	var examples []string
+	for i, seg := range tmplSegs {
+		if seg == "*" {
+			examples = append(examples, exSegs[i])
+			continue
+		}
+		if seg != exSegs[i] {
+			return nil
+		}
+	}
+	return examples
+}
+
+type simplifiedPathParam struct {
+	snakeName   string
+	emittedName string
+	example     string
+}
+
+type resolvedPathParam struct {
+	name        string
+	description string
+	example     string
+	pattern     string
+	format      string
+}
+
+func indexPathParams(params []*openapi_options.PathParameter, scope string) (map[string]*openapi_options.PathParameter, []string) {
+	if len(params) == 0 {
+		return nil, nil
+	}
+	indexed := make(map[string]*openapi_options.PathParameter, len(params))
+	var errs []string
+	for _, pp := range params {
+		rawName := strings.TrimSpace(pp.GetName())
+		if rawName == "" {
+			errs = append(errs, fmt.Sprintf("%s: path_params entry has empty name", scope))
+			continue
+		}
+		key := casing.ToSnakeCase(rawName)
+		if _, exists := indexed[key]; exists {
+			errs = append(errs, fmt.Sprintf("%s: duplicate path_params entry for %q", scope, rawName))
+			continue
+		}
+		indexed[key] = pp
+	}
+	return indexed, errs
+}
+
+func applyPathParamOption(dst *resolvedPathParam, opt *openapi_options.PathParameter, useJSONNamesForFields bool) {
+	if opt == nil {
+		return
+	}
+	if opt.GetRename() != "" {
+		renamed := opt.GetRename()
+		if useJSONNamesForFields {
+			renamed = casing.JSONCamelCase(renamed)
+		}
+		dst.name = renamed
+	}
+	if opt.GetDescription() != "" {
+		dst.description = opt.GetDescription()
+	}
+	if opt.GetExample() != "" {
+		dst.example = opt.GetExample()
+	}
+	if opt.GetPattern() != "" {
+		dst.pattern = opt.GetPattern()
+	}
+	if opt.GetFormat() != "" {
+		dst.format = opt.GetFormat()
+	}
+}
+
+func resolvePathParamMetadata(
+	sp simplifiedPathParam,
+	useJSONNamesForFields bool,
+	globalParams, rpcParams, bindingParams map[string]*openapi_options.PathParameter,
+	usedRPC, usedBinding map[string]bool,
+) resolvedPathParam {
+	res := resolvedPathParam{
+		name: sp.emittedName,
+	}
+	lookup := func(m map[string]*openapi_options.PathParameter, used map[string]bool) *openapi_options.PathParameter {
+		if m == nil {
+			return nil
+		}
+		if opt, ok := m[sp.snakeName]; ok {
+			if used != nil {
+				used[sp.snakeName] = true
+			}
+			return opt
+		}
+		if currentKey := casing.ToSnakeCase(res.name); currentKey != sp.snakeName {
+			if opt, ok := m[currentKey]; ok {
+				if used != nil {
+					used[currentKey] = true
+				}
+				return opt
+			}
+		}
+		return nil
+	}
+
+	applyPathParamOption(&res, lookup(globalParams, nil), useJSONNamesForFields)
+	if sp.example != "" {
+		res.example = sp.example
+	}
+	applyPathParamOption(&res, lookup(rpcParams, usedRPC), useJSONNamesForFields)
+	applyPathParamOption(&res, lookup(bindingParams, usedBinding), useJSONNamesForFields)
+	return res
+}
+
+func lookupBindingOverride(
+	overrides map[string]*openapi_options.BindingOperation,
+	b *descriptor.Binding,
+	matchedKeys map[string]bool,
+) *openapi_options.BindingOperation {
+	if len(overrides) == 0 {
+		return nil
+	}
+	methodKey := b.HTTPMethod + " " + b.PathTmpl.Template
+	if bo, ok := overrides[methodKey]; ok {
+		matchedKeys[methodKey] = true
+		return bo
+	}
+	if bo, ok := overrides[b.PathTmpl.Template]; ok {
+		matchedKeys[b.PathTmpl.Template] = true
+		return bo
+	}
+	return nil
+}
+
+func buildHeaderParameters(headers []*openapi_options.HeaderParameter) ([]openapiParameterObject, error) {
+	result := make([]openapiParameterObject, 0, len(headers))
+	for _, header := range headers {
+		param := openapiParameterObject{
+			In:          "header",
+			Name:        header.Name,
+			Description: header.Description,
+			Required:    header.Required,
+			Format:      header.Format,
+		}
+
+		switch header.Type {
+		case openapi_options.HeaderParameter_STRING:
+			param.Type = "string"
+		case openapi_options.HeaderParameter_NUMBER:
+			param.Type = "number"
+		case openapi_options.HeaderParameter_INTEGER:
+			param.Type = "integer"
+		case openapi_options.HeaderParameter_BOOLEAN:
+			param.Type = "boolean"
+		default:
+			return nil, fmt.Errorf("invalid header parameter type: %+v", header.Type)
+		}
+
+		result = append(result, param)
+	}
+	return result, nil
+}
+
+func simplifyPathSubparts(
+	subpartsJoined string,
+	useJSONNamesForFields bool,
+	fieldExample RawExample,
+	globalParams, rpcParams, bindingParams map[string]*openapi_options.PathParameter,
+	usedRPC, usedBinding map[string]bool,
+) (string, []resolvedPathParam) {
+	pathSubparts := strings.Split(subpartsJoined, "/")
+	exampleParts := extractFieldExampleParts(subpartsJoined, fieldExample)
+	paramReplacements := []resolvedPathParam{}
 	lastPart := ""
 	newPathSubparts := []string{}
+	wildcardIdx := 0
 	for _, subpart := range pathSubparts {
 		if subpart != "*" {
 			newPathSubparts = append(newPathSubparts, subpart)
@@ -1643,12 +1856,31 @@ func simplifyPathSubparts(subpartsJoined string, useJSONNamesForFields bool) (st
 		if lastPart != "" {
 			lastPart = casing.ToSnakeCase(lastPart)
 			lastPart = inflection.Singular(lastPart)
-			paramReplacement := lastPart + "_id" // XXX - Not sure if _id suffix is appropriate in all cases
+			snakeName := lastPart + "_id" // XXX - Not sure if _id suffix is appropriate in all cases
+			emittedName := snakeName
 			if useJSONNamesForFields {
-				paramReplacement = casing.JSONCamelCase(paramReplacement)
+				emittedName = casing.JSONCamelCase(snakeName)
 			}
-			paramReplacements = append(paramReplacements, paramReplacement)
-			newPathSubparts = append(newPathSubparts, "{"+paramReplacement+"}")
+			var ex string
+			if wildcardIdx < len(exampleParts) {
+				ex = exampleParts[wildcardIdx]
+			}
+			wildcardIdx++
+			resolved := resolvePathParamMetadata(
+				simplifiedPathParam{
+					snakeName:   snakeName,
+					emittedName: emittedName,
+					example:     ex,
+				},
+				useJSONNamesForFields,
+				globalParams,
+				rpcParams,
+				bindingParams,
+				usedRPC,
+				usedBinding,
+			)
+			paramReplacements = append(paramReplacements, resolved)
+			newPathSubparts = append(newPathSubparts, "{"+resolved.name+"}")
 			lastPart = ""
 		} else {
 			panic(fmt.Sprintf("Unexpected '*' in path subparts: %s", subpartsJoined))
@@ -1825,7 +2057,13 @@ func isHTTPBodyResponse(meth *descriptor.Method, b *descriptor.Binding) bool {
 		field.GetLabel() != descriptorpb.FieldDescriptorProto_LABEL_REPEATED
 }
 
-func renderServices(services []*descriptor.Service, paths *openapiPathsObject, reg *descriptor.Registry, requestResponseRefs, customRefs refMap, msgs []*descriptor.Message, defs openapiDefinitionsObject) error {
+func renderServices(services []*descriptor.Service, paths *openapiPathsObject, reg *descriptor.Registry, requestResponseRefs, customRefs refMap, msgs []*descriptor.Message, defs openapiDefinitionsObject, globalPathParamOpts []*openapi_options.PathParameter) error {
+	strict := reg.GetUseSimplePathParams() && reg.GetStrictSimplePathParams()
+	globalPathParams, strictErrs := indexPathParams(globalPathParamOpts, "openapiv2_swagger")
+	if !strict {
+		strictErrs = nil
+	}
+
 	for _, svc := range services {
 		// Correctness of methIdx depends on 'svc.Methods' containing the methods in the same order as the 'service.Method' array.
 		svcIdx := findServiceIndex(svc)
@@ -1839,9 +2077,35 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 				continue
 			}
 
+			opts, err := getMethodOpenAPIOption(reg, meth)
+			if err != nil {
+				return err
+			}
+
+			rpcPathParams, rpcIndexErrs := indexPathParams(
+				opts.GetParameters().GetPathParams(),
+				fmt.Sprintf("%s.%s", svc.GetName(), meth.GetName()),
+			)
+			if strict {
+				strictErrs = append(strictErrs, rpcIndexErrs...)
+			}
+			usedRPCPathParams := make(map[string]bool)
+			matchedBindingOverrideKeys := make(map[string]bool)
+
 			deprecated := reg.GetEnableRpcDeprecation() && meth.GetOptions().GetDeprecated()
 
 			for bIdx, b := range meth.Bindings {
+				bindingOverride := lookupBindingOverride(opts.GetBindingOverrides(), b, matchedBindingOverrideKeys)
+				bindingScope := fmt.Sprintf("%s.%s (%s %s)", svc.GetName(), meth.GetName(), b.HTTPMethod, b.PathTmpl.Template)
+				bindingPathParams, bindingIndexErrs := indexPathParams(
+					bindingOverride.GetParameters().GetPathParams(),
+					bindingScope,
+				)
+				if strict {
+					strictErrs = append(strictErrs, bindingIndexErrs...)
+				}
+				usedBindingPathParams := make(map[string]bool)
+
 				operationFunc := operationForMethod(b.HTTPMethod)
 				// Iterate over all the OpenAPI parameters
 				parameters := openapiParametersObject{}
@@ -1853,6 +2117,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 				}
 				// extract any constraints specified in the path placeholders into ECMA regular expressions
 				pathParamRegexpMap := partsToRegexpMap(parts)
+				pathParamTemplateMap := partsToTemplateMap(parts)
 				// Keep track of path parameter overrides
 				pathParamNames := make(map[string]string)
 				for _, parameter := range pathParams {
@@ -1865,6 +2130,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					var minItems *int
 					var extensions []extension
 					var schema openapiSchemaObject
+					var fieldExample RawExample
 					switch pt := parameter.Target.GetType(); pt {
 					case descriptorpb.FieldDescriptorProto_TYPE_GROUP, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE:
 						if descriptor.IsWellKnownType(parameter.Target.GetTypeName()) {
@@ -1879,6 +2145,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 							example = schema.Example
 							schemaPattern = schema.Pattern
 							extensions = schema.extensions
+							fieldExample = schema.Example
 						} else {
 							return errors.New("only primitive and well-known types are allowed in path parameters")
 						}
@@ -1902,6 +2169,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 						example = schema.Example
 						schemaPattern = schema.Pattern
 						extensions = schema.extensions
+						fieldExample = schema.Example
 					default:
 						var ok bool
 						paramType, paramFormat, ok = primitiveSchema(pt)
@@ -1915,6 +2183,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 						example = schema.Example
 						schemaPattern = schema.Pattern
 						extensions = schema.extensions
+						fieldExample = schema.Example
 						// If there is no mandatory format based on the field,
 						// allow it to be overridden by the user
 						if paramFormat == "" {
@@ -1947,23 +2216,47 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					if regExp, ok := pathParamRegexpMap[parameterString]; ok {
 						pattern = regExp
 					}
-					paramReplacements := []string{}
+					var paramReplacements []resolvedPathParam
 					fc := getFieldConfiguration(reg, parameter.Target)
-					if fc != nil {
+					if reg.GetUseSimplePathParams() {
+						var subpartsJoined string
+						if tmplSubparts, ok := pathParamTemplateMap[parameterString]; ok && canSimplifyPathSubparts(tmplSubparts) {
+							subpartsJoined = tmplSubparts
+						} else if fc != nil {
+							pathParamName := fc.GetPathParamName()
+							if pathParamName != "" && pathParamName != parameterString {
+								renamedParam, fcSubparts, found := strings.Cut(pathParamName, "=")
+								if found && canSimplifyPathSubparts(fcSubparts) {
+									subpartsJoined = fcSubparts
+								} else {
+									pathParamNames["{"+parameterString+"}"] = "{" + pathParamName + "}"
+									parameterString = renamedParam
+								}
+							}
+						}
+						if subpartsJoined != "" {
+							var newPathSubparts string
+							newPathSubparts, paramReplacements = simplifyPathSubparts(
+								subpartsJoined,
+								reg.GetUseJSONNamesForFields(),
+								fieldExample,
+								globalPathParams,
+								rpcPathParams,
+								bindingPathParams,
+								usedRPCPathParams,
+								usedBindingPathParams,
+							)
+							pathParamNames["{"+parameterString+"}"] = newPathSubparts
+						}
+					} else if fc != nil {
 						pathParamName := fc.GetPathParamName()
 						if pathParamName != "" && pathParamName != parameterString {
 							// pathParamNames must be keyed by the placeholder emitted in the
 							// rendered path (the field's camelCase JSON name when
 							// useJSONNamesForFields is set) rather than the snake_case LHS of
 							// path_param_name.
-							renamedParam, subpartsJoined, found := strings.Cut(pathParamName, "=")
-							if found && reg.GetUseSimplePathParams() {
-								var newPathSubparts string
-								newPathSubparts, paramReplacements = simplifyPathSubparts(subpartsJoined, reg.GetUseJSONNamesForFields())
-								pathParamNames["{"+parameterString+"}"] = newPathSubparts
-							} else {
-								pathParamNames["{"+parameterString+"}"] = "{" + pathParamName + "}"
-							}
+							renamedParam, _, _ := strings.Cut(pathParamName, "=")
+							pathParamNames["{"+parameterString+"}"] = "{" + pathParamName + "}"
 							parameterString = renamedParam
 						}
 					}
@@ -1973,15 +2266,68 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					deprecated := protoDeprecated || annotationDeprecated
 
 					if len(paramReplacements) > 0 {
-						for _, parameterReplacement := range paramReplacements {
-							parameters = append(parameters, openapiParameterObject{
-								Name:     parameterReplacement,
-								In:       "path",
-								Required: true,
-								Type:     "string",
-							})
+						for _, replacement := range paramReplacements {
+							param := openapiParameterObject{
+								Name:        replacement.name,
+								Description: replacement.description,
+								In:          "path",
+								Required:    true,
+								Type:        "string",
+								Format:      replacement.format,
+								Pattern:     replacement.pattern,
+							}
+							if replacement.example != "" {
+								if raw, err := json.Marshal(replacement.example); err == nil {
+									param.XExample = RawExample(raw)
+								}
+							}
+							parameters = append(parameters, param)
+							if strict && strings.TrimSpace(replacement.description) == "" {
+								strictErrs = append(strictErrs, fmt.Sprintf(
+									"%s: missing description for path parameter %q",
+									bindingScope, replacement.name,
+								))
+							}
 						}
 					} else {
+						if reg.GetUseSimplePathParams() {
+							resolved := resolvePathParamMetadata(
+								simplifiedPathParam{
+									snakeName:   casing.ToSnakeCase(parameterString),
+									emittedName: parameterString,
+								},
+								reg.GetUseJSONNamesForFields(),
+								globalPathParams,
+								rpcPathParams,
+								bindingPathParams,
+								usedRPCPathParams,
+								usedBindingPathParams,
+							)
+							if resolved.name != parameterString {
+								pathParamNames["{"+parameterString+"}"] = "{" + resolved.name + "}"
+								parameterString = resolved.name
+							}
+							if resolved.description != "" {
+								desc = resolved.description
+							}
+							if resolved.format != "" {
+								paramFormat = resolved.format
+							}
+							if resolved.pattern != "" {
+								pattern = resolved.pattern
+							}
+							if resolved.example != "" {
+								if raw, err := json.Marshal(resolved.example); err == nil {
+									example = RawExample(raw)
+								}
+							}
+							if strict && strings.TrimSpace(desc) == "" {
+								strictErrs = append(strictErrs, fmt.Sprintf(
+									"%s: missing description for path parameter %q",
+									bindingScope, parameterString,
+								))
+							}
+						}
 						parameters = append(parameters, openapiParameterObject{
 							Name:        parameterString,
 							Description: desc,
@@ -2371,11 +2717,7 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					operationObject.Tags = []string{svcOpts.GetName()}
 				}
 
-				opts, err := getMethodOpenAPIOption(reg, meth)
 				if opts != nil {
-					if err != nil {
-						panic(err)
-					}
 					operationObject.ExternalDocs = protoExternalDocumentationToOpenAPIExternalDocumentation(opts.ExternalDocs, reg, meth)
 
 					if opts.Deprecated {
@@ -2474,33 +2816,48 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					}
 
 					if params := opts.Parameters; params != nil && len(params.Headers) > 0 {
-						for _, header := range params.Headers {
-							param := openapiParameterObject{
-								In:          "header",
-								Name:        header.Name,
-								Description: header.Description,
-								Required:    header.Required,
-								Format:      header.Format,
-							}
-
-							switch header.Type {
-							case openapi_options.HeaderParameter_STRING:
-								param.Type = "string"
-							case openapi_options.HeaderParameter_NUMBER:
-								param.Type = "number"
-							case openapi_options.HeaderParameter_INTEGER:
-								param.Type = "integer"
-							case openapi_options.HeaderParameter_BOOLEAN:
-								param.Type = "boolean"
-							default:
-								return fmt.Errorf("invalid header parameter type: %+v", header.Type)
-							}
-
-							operationObject.Parameters = append(operationObject.Parameters, param)
+						hdrParams, err := buildHeaderParameters(params.Headers)
+						if err != nil {
+							return err
 						}
+						operationObject.Parameters = append(operationObject.Parameters, hdrParams...)
 					}
 
 					// TODO(ivucica): add remaining fields of operation object
+				}
+
+				if bindingOverride != nil {
+					if bindingOverride.GetSummary() != "" {
+						operationObject.Summary = bindingOverride.GetSummary()
+					}
+					if bindingOverride.GetDescription() != "" {
+						operationObject.Description = bindingOverride.GetDescription()
+					}
+					if bindingOverride.GetOperationId() != "" {
+						operationObject.OperationID = bindingOverride.GetOperationId()
+					}
+					if params := bindingOverride.GetParameters(); params != nil && len(params.Headers) > 0 {
+						hdrParams, err := buildHeaderParameters(params.Headers)
+						if err != nil {
+							return err
+						}
+						operationObject.Parameters = append(operationObject.Parameters, hdrParams...)
+					}
+				}
+
+				if strict && bindingOverride != nil {
+					for _, pp := range bindingOverride.GetParameters().GetPathParams() {
+						rawName := strings.TrimSpace(pp.GetName())
+						if rawName == "" {
+							continue
+						}
+						if !usedBindingPathParams[casing.ToSnakeCase(rawName)] {
+							strictErrs = append(strictErrs, fmt.Sprintf(
+								"%s: unused path_param %q in binding_overrides",
+								bindingScope, rawName,
+							))
+						}
+					}
 				}
 
 				switch b.HTTPMethod {
@@ -2522,7 +2879,41 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 
 				updatePaths(paths, path, pathItemObject)
 			}
+
+			if strict && opts != nil {
+				for _, pp := range opts.GetParameters().GetPathParams() {
+					rawName := strings.TrimSpace(pp.GetName())
+					if rawName == "" {
+						continue
+					}
+					if !usedRPCPathParams[casing.ToSnakeCase(rawName)] {
+						strictErrs = append(strictErrs, fmt.Sprintf(
+							"%s.%s: unused path_param %q in openapiv2_operation.parameters.path_params",
+							svc.GetName(), meth.GetName(), rawName,
+						))
+					}
+				}
+				if overrides := opts.GetBindingOverrides(); len(overrides) > 0 {
+					keys := make([]string, 0, len(overrides))
+					for k := range overrides {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					for _, k := range keys {
+						if !matchedBindingOverrideKeys[k] {
+							strictErrs = append(strictErrs, fmt.Sprintf(
+								"%s.%s: binding_overrides key %q does not match any google.api.http binding",
+								svc.GetName(), meth.GetName(), k,
+							))
+						}
+					}
+				}
+			}
 		}
+	}
+
+	if len(strictErrs) > 0 {
+		return fmt.Errorf("strict_simple_path_params validation failed:\n  - %s", strings.Join(strictErrs, "\n  - "))
 	}
 
 	// Success! return nil on the error object
@@ -2640,13 +3031,18 @@ func applyTemplate(p param) (*openapiSwaggerObject, error) {
 	registriesSeen[p.reg] = resolvedNames
 	registriesSeenMutex.Unlock()
 
+	// There may be additional options in the OpenAPI option in the proto.
+	spb, err := getFileOpenAPIOption(p.reg, p.File)
+	if err != nil {
+		return nil, err
+	}
 	// Loops through all the services and their exposed GET/POST/PUT/DELETE definitions
 	// and create entries for all of them.
 	// Also adds custom user specified references to second map.
 	// NOTE: This now uses the naming cache initialized above.
 	requestResponseRefs, customRefs := refMap{}, refMap{}
-	if err := renderServices(p.Services, &s.Paths, p.reg, requestResponseRefs, customRefs, p.Messages, s.Definitions); err != nil {
-		panic(err)
+	if err := renderServices(p.Services, &s.Paths, p.reg, requestResponseRefs, customRefs, p.Messages, s.Definitions, spb.GetPathParams()); err != nil {
+		return nil, err
 	}
 
 	messages := messageMap{}
@@ -2681,11 +3077,6 @@ func applyTemplate(p param) (*openapiSwaggerObject, error) {
 		return nil, err
 	}
 
-	// There may be additional options in the OpenAPI option in the proto.
-	spb, err := getFileOpenAPIOption(p.reg, p.File)
-	if err != nil {
-		return nil, err
-	}
 	if spb != nil {
 		if spb.Swagger != "" {
 			s.Swagger = spb.Swagger

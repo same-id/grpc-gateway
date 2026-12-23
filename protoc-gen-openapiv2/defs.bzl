@@ -85,7 +85,8 @@ def _run_proto_gen_openapi(
         generate_x_go_type,
         ignore_go_package_option,
         use_write_only_extension,
-        use_simple_path_params):
+        use_simple_path_params,
+        strict_simple_path_params):
     args = actions.args()
 
     args.add("--plugin", "protoc-gen-openapiv2=%s" % protoc_gen_openapiv2.path)
@@ -183,6 +184,9 @@ def _run_proto_gen_openapi(
 
     if use_simple_path_params:
         args.add("--openapiv2_opt", "use_simple_path_params=true")
+
+    if strict_simple_path_params:
+        args.add("--openapiv2_opt", "strict_simple_path_params=true")
 
     args.add("--openapiv2_opt", "repeated_path_param_separator=%s" % repeated_path_param_separator)
 
@@ -300,6 +304,7 @@ def _proto_gen_openapi_impl(ctx):
                     ignore_go_package_option = ctx.attr.ignore_go_package_option,
                     use_write_only_extension = ctx.attr.use_write_only_extension,
                     use_simple_path_params = ctx.attr.use_simple_path_params,
+                    strict_simple_path_params = ctx.attr.strict_simple_path_params,
                 ),
             ),
         ),
@@ -515,6 +520,13 @@ protoc_gen_openapiv2 = rule(
             doc = "if set, will use simple path params. e.g." +
                   " /v1/example/projects/{projectId}/locations/{locationId}/rest" +
                   " instead of /v1/{name=projects/*/locations/*}/rest.",
+        ),
+        "strict_simple_path_params": attr.bool(
+            default = False,
+            mandatory = False,
+            doc = "if set alongside use_simple_path_params, fails generation" +
+                  " when expanded path parameters lack descriptions or when" +
+                  " path_params / binding_overrides do not match.",
         ),
         "_protoc": attr.label(
             default = "@com_google_protobuf//:protoc",

@@ -10882,6 +10882,494 @@ func TestRenderServicesDuplicatePathWithPatternedPathParamName(t *testing.T) {
 	}
 }
 
+func TestRenderServicesSimplePathParamsFromHTTPRuleAndOverrides(t *testing.T) {
+	fieldOpts := new(descriptorpb.FieldOptions)
+	proto.SetExtension(fieldOpts, openapi_options.E_Openapiv2Field, &openapi_options.JSONSchema{
+		Example: `"vaults/v123/walletLabels/l456"`,
+	})
+
+	labelDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("WalletLabel"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:     proto.String("name"),
+				JsonName: proto.String("name"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number:   proto.Int32(1),
+				Options:  fieldOpts,
+			},
+			{
+				Name:     proto.String("display_name"),
+				JsonName: proto.String("displayName"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number:   proto.Int32(2),
+			},
+		},
+	}
+	updateReqDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("UpdateWalletLabelRequest"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:     proto.String("wallet_label"),
+				JsonName: proto.String("walletLabel"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+				TypeName: proto.String(".example.WalletLabel"),
+				Number:   proto.Int32(1),
+			},
+		},
+	}
+	policyReqDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("GetVaultPolicyRequest"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:     proto.String("name"),
+				JsonName: proto.String("name"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number:   proto.Int32(1),
+			},
+		},
+	}
+	resDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("SimpleResponse"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:     proto.String("ok"),
+				JsonName: proto.String("ok"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_BOOL.Enum(),
+				Number:   proto.Int32(1),
+			},
+		},
+	}
+
+	updateMethOpts := new(descriptorpb.MethodOptions)
+	proto.SetExtension(updateMethOpts, openapi_options.E_Openapiv2Operation, &openapi_options.Operation{
+		Parameters: &openapi_options.Parameters{
+			PathParams: []*openapi_options.PathParameter{
+				{
+					Name:        "wallet_label_id",
+					Rename:      "label_id",
+					Description: "The ID of the wallet label to update.",
+					Pattern:     "^[a-z0-9]+$",
+					Format:      "id",
+				},
+			},
+		},
+	})
+
+	policyMethOpts := new(descriptorpb.MethodOptions)
+	proto.SetExtension(policyMethOpts, openapi_options.E_Openapiv2Operation, &openapi_options.Operation{
+		BindingOverrides: map[string]*openapi_options.BindingOperation{
+			"/v1alpha2/{name=vaults/*/policy/versions/*}": {
+				Summary:     "GetVaultPolicyVersion",
+				OperationId: "Policies_GetVaultPolicyVersion",
+				Parameters: &openapi_options.Parameters{
+					PathParams: []*openapi_options.PathParameter{
+						{
+							Name:        "version_id",
+							Description: "A 1-based policy version number, or `latest`.",
+							Example:     "latest",
+						},
+					},
+				},
+			},
+			"GET /v1alpha2/{name=vaults/*/policy}": {
+				Summary:     "GetCurrentVaultPolicy",
+				Description: "Returns the active policy.",
+				Parameters: &openapi_options.Parameters{
+					PathParams: []*openapi_options.PathParameter{
+						{
+							Name:        "vault_id",
+							Description: "Vault ID for the active policy.",
+						},
+					},
+					Headers: []*openapi_options.HeaderParameter{
+						{
+							Name:        "X-Custom",
+							Description: "Custom header.",
+							Type:        openapi_options.HeaderParameter_STRING,
+						},
+					},
+				},
+			},
+		},
+	})
+
+	updateMeth := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("UpdateWalletLabel"),
+		InputType:  proto.String(".example.UpdateWalletLabelRequest"),
+		OutputType: proto.String(".example.SimpleResponse"),
+		Options:    updateMethOpts,
+	}
+	policyMeth := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("GetVaultPolicy"),
+		InputType:  proto.String(".example.GetVaultPolicyRequest"),
+		OutputType: proto.String(".example.SimpleResponse"),
+		Options:    policyMethOpts,
+	}
+	svcDesc := &descriptorpb.ServiceDescriptorProto{
+		Name:   proto.String("WalletLabels"),
+		Method: []*descriptorpb.MethodDescriptorProto{updateMeth, policyMeth},
+	}
+
+	labelMsg := &descriptor.Message{DescriptorProto: labelDesc}
+	labelNameField := &descriptor.Field{Message: labelMsg, FieldDescriptorProto: labelDesc.GetField()[0]}
+	labelDisplayField := &descriptor.Field{Message: labelMsg, FieldDescriptorProto: labelDesc.GetField()[1]}
+	labelMsg.Fields = []*descriptor.Field{labelNameField, labelDisplayField}
+
+	updateReqMsg := &descriptor.Message{DescriptorProto: updateReqDesc}
+	walletLabelField := &descriptor.Field{Message: updateReqMsg, FieldMessage: labelMsg, FieldDescriptorProto: updateReqDesc.GetField()[0]}
+	updateReqMsg.Fields = []*descriptor.Field{walletLabelField}
+
+	policyReqMsg := &descriptor.Message{DescriptorProto: policyReqDesc}
+	policyNameField := &descriptor.Field{Message: policyReqMsg, FieldDescriptorProto: policyReqDesc.GetField()[0]}
+	policyReqMsg.Fields = []*descriptor.Field{policyNameField}
+
+	resMsg := &descriptor.Message{DescriptorProto: resDesc}
+	resOkField := &descriptor.Field{Message: resMsg, FieldDescriptorProto: resDesc.GetField()[0]}
+	resMsg.Fields = []*descriptor.Field{resOkField}
+
+	fileOpts := &descriptorpb.FileOptions{
+		GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+	}
+	proto.SetExtension(fileOpts, openapi_options.E_Openapiv2Swagger, &openapi_options.Swagger{
+		PathParams: []*openapi_options.PathParameter{
+			{
+				Name:        "vault_id",
+				Description: "The ID of the vault.",
+				Example:     "global-vault",
+			},
+			{
+				Name:        "unused_internal_id",
+				Description: "Global defaults for hidden RPCs must not trip strict mode.",
+			},
+		},
+	})
+
+	file := descriptor.File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+			Package:        proto.String("example"),
+			Name:           proto.String("wallet_labels.proto"),
+			MessageType:    []*descriptorpb.DescriptorProto{labelDesc, updateReqDesc, policyReqDesc, resDesc},
+			Service:        []*descriptorpb.ServiceDescriptorProto{svcDesc},
+			Options:        fileOpts,
+		},
+		GoPkg: descriptor.GoPackage{
+			Path: "example.com/path/to/example/example.pb",
+			Name: "example_pb",
+		},
+		Messages: []*descriptor.Message{labelMsg, updateReqMsg, policyReqMsg, resMsg},
+		Services: []*descriptor.Service{
+			{
+				ServiceDescriptorProto: svcDesc,
+				Methods: []*descriptor.Method{
+					{
+						MethodDescriptorProto: updateMeth,
+						RequestType:           updateReqMsg,
+						ResponseType:          resMsg,
+						Bindings: []*descriptor.Binding{
+							{
+								Index:      0,
+								HTTPMethod: "PATCH",
+								PathTmpl: httprule.Template{
+									Version:  1,
+									OpCodes:  []int{0, 0},
+									Template: "/v1alpha2/{wallet_label.name=vaults/*/walletLabels/*}",
+								},
+								PathParams: []descriptor.Parameter{
+									{
+										FieldPath: descriptor.FieldPath{
+											{Name: "wallet_label", Target: walletLabelField},
+											{Name: "name", Target: labelNameField},
+										},
+										Target: labelNameField,
+									},
+								},
+								Body: &descriptor.Body{
+									FieldPath: descriptor.FieldPath{
+										{Name: "wallet_label", Target: walletLabelField},
+									},
+								},
+							},
+						},
+					},
+					{
+						MethodDescriptorProto: policyMeth,
+						RequestType:           policyReqMsg,
+						ResponseType:          resMsg,
+						Bindings: []*descriptor.Binding{
+							{
+								Index:      0,
+								HTTPMethod: "GET",
+								PathTmpl: httprule.Template{
+									Version:  1,
+									OpCodes:  []int{0, 0},
+									Template: "/v1alpha2/{name=vaults/*/policy/versions/*}",
+								},
+								PathParams: []descriptor.Parameter{
+									{
+										FieldPath: descriptor.FieldPath{{Name: "name", Target: policyNameField}},
+										Target:    policyNameField,
+									},
+								},
+							},
+							{
+								Index:      1,
+								HTTPMethod: "GET",
+								PathTmpl: httprule.Template{
+									Version:  1,
+									OpCodes:  []int{0, 0},
+									Template: "/v1alpha2/{name=vaults/*/policy}",
+								},
+								PathParams: []descriptor.Parameter{
+									{
+										FieldPath: descriptor.FieldPath{{Name: "name", Target: policyNameField}},
+										Target:    policyNameField,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	reg := descriptor.NewRegistry()
+	reg.SetUseJSONNamesForFields(true)
+	reg.SetUseSimplePathParams(true)
+	reg.SetStrictSimplePathParams(true)
+	if err := reg.Load(reqFromFile(&file)); err != nil {
+		t.Fatalf("failed to reg.Load(): %v", err)
+	}
+	result, err := applyTemplate(param{File: crossLinkFixture(&file), reg: reg})
+	if err != nil {
+		t.Fatalf("applyTemplate() failed with %v; want success", err)
+	}
+
+	// Verify UpdateWalletLabel expanded directly from google.api.http with rename + field example split.
+	updatePath := "/v1alpha2/vaults/{vaultId}/walletLabels/{labelId}"
+	updateOp := result.getPathItemObject(updatePath).Patch
+	if updateOp == nil {
+		t.Fatalf("missing PATCH operation at %s (got paths: %v)", updatePath, GetPaths(result))
+	}
+	var updatePathParams []openapiParameterObject
+	for _, p := range updateOp.Parameters {
+		if p.In == "path" {
+			updatePathParams = append(updatePathParams, p)
+		}
+	}
+	if len(updatePathParams) != 2 {
+		t.Fatalf("expected 2 path params on %s, got %d (%+v)", updatePath, len(updatePathParams), updatePathParams)
+	}
+	if got, want := updatePathParams[0].Name, "vaultId"; got != want {
+		t.Errorf("param[0].Name = %q, want %q", got, want)
+	}
+	if got, want := updatePathParams[0].Description, "The ID of the vault."; got != want {
+		t.Errorf("param[0].Description = %q, want %q", got, want)
+	}
+	if got, want := string(updatePathParams[0].XExample), `"v123"`; got != want {
+		t.Errorf("param[0] x-example = %q, want %q (from field example overriding global default)", got, want)
+	}
+	if got, want := updatePathParams[1].Name, "labelId"; got != want {
+		t.Errorf("param[1].Name = %q, want %q", got, want)
+	}
+	if got, want := updatePathParams[1].Description, "The ID of the wallet label to update."; got != want {
+		t.Errorf("param[1].Description = %q, want %q", got, want)
+	}
+	if got, want := updatePathParams[1].Pattern, "^[a-z0-9]+$"; got != want {
+		t.Errorf("param[1].Pattern = %q, want %q", got, want)
+	}
+	if got, want := updatePathParams[1].Format, "id"; got != want {
+		t.Errorf("param[1].Format = %q, want %q", got, want)
+	}
+	if got, want := string(updatePathParams[1].XExample), `"l456"`; got != want {
+		t.Errorf("param[1] x-example = %q, want %q", got, want)
+	}
+
+	// Verify GetVaultPolicy binding 0 (versioned) and binding 1 (active) got distinct paths, summaries, and param docs.
+	versionedPath := "/v1alpha2/vaults/{vaultId}/policy/versions/{versionId}"
+	versionedOp := result.getPathItemObject(versionedPath).Get
+	if versionedOp == nil {
+		t.Fatalf("missing GET operation at %s (got paths: %v)", versionedPath, GetPaths(result))
+	}
+	if got, want := versionedOp.Summary, "GetVaultPolicyVersion"; got != want {
+		t.Errorf("versionedOp.Summary = %q, want %q", got, want)
+	}
+	if got, want := versionedOp.OperationID, "Policies_GetVaultPolicyVersion"; got != want {
+		t.Errorf("versionedOp.OperationID = %q, want %q", got, want)
+	}
+	if len(versionedOp.Parameters) != 2 {
+		t.Fatalf("expected 2 params on %s, got %d", versionedPath, len(versionedOp.Parameters))
+	}
+	if got, want := versionedOp.Parameters[0].Description, "The ID of the vault."; got != want {
+		t.Errorf("versionedOp vaultId description = %q, want %q", got, want)
+	}
+	if got, want := versionedOp.Parameters[1].Description, "A 1-based policy version number, or `latest`."; got != want {
+		t.Errorf("versionedOp versionId description = %q, want %q", got, want)
+	}
+	if got, want := string(versionedOp.Parameters[1].XExample), `"latest"`; got != want {
+		t.Errorf("versionedOp versionId x-example = %q, want %q", got, want)
+	}
+
+	activePath := "/v1alpha2/vaults/{vaultId}/policy"
+	activeOp := result.getPathItemObject(activePath).Get
+	if activeOp == nil {
+		t.Fatalf("missing GET operation at %s (got paths: %v)", activePath, GetPaths(result))
+	}
+	if got, want := activeOp.Summary, "GetCurrentVaultPolicy"; got != want {
+		t.Errorf("activeOp.Summary = %q, want %q", got, want)
+	}
+	if got, want := activeOp.Description, "Returns the active policy."; got != want {
+		t.Errorf("activeOp.Description = %q, want %q", got, want)
+	}
+	if len(activeOp.Parameters) != 2 {
+		t.Fatalf("expected 2 params (vaultId + X-Custom header) on %s, got %d (%+v)", activePath, len(activeOp.Parameters), activeOp.Parameters)
+	}
+	if got, want := activeOp.Parameters[0].Description, "Vault ID for the active policy."; got != want {
+		t.Errorf("activeOp vaultId description = %q, want %q", got, want)
+	}
+	if got, want := activeOp.Parameters[1].Name, "X-Custom"; got != want {
+		t.Errorf("activeOp header name = %q, want %q", got, want)
+	}
+}
+
+func TestRenderServicesStrictSimplePathParamsErrors(t *testing.T) {
+	reqDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("GetItemRequest"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:     proto.String("name"),
+				JsonName: proto.String("name"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				Number:   proto.Int32(1),
+			},
+		},
+	}
+	resDesc := &descriptorpb.DescriptorProto{
+		Name: proto.String("GetItemResponse"),
+		Field: []*descriptorpb.FieldDescriptorProto{
+			{
+				Name:     proto.String("ok"),
+				JsonName: proto.String("ok"),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_BOOL.Enum(),
+				Number:   proto.Int32(1),
+			},
+		},
+	}
+
+	methOpts := new(descriptorpb.MethodOptions)
+	proto.SetExtension(methOpts, openapi_options.E_Openapiv2Operation, &openapi_options.Operation{
+		Parameters: &openapi_options.Parameters{
+			PathParams: []*openapi_options.PathParameter{
+				{Name: "vault_id", Description: "The vault ID."},
+				{Name: "valut_id", Description: "Typo should be caught."},
+			},
+		},
+		BindingOverrides: map[string]*openapi_options.BindingOperation{
+			"/v1alpha2/{name=vaults/*/items/*}": {
+				Parameters: &openapi_options.Parameters{
+					PathParams: []*openapi_options.PathParameter{
+						{Name: "ghost_id", Description: "Unused binding param."},
+					},
+				},
+			},
+			"/v1alpha2/{name=stale/path/*}": {
+				Summary: "Stale key should be caught.",
+			},
+		},
+	})
+
+	methDesc := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("GetItem"),
+		InputType:  proto.String(".example.GetItemRequest"),
+		OutputType: proto.String(".example.GetItemResponse"),
+		Options:    methOpts,
+	}
+	svcDesc := &descriptorpb.ServiceDescriptorProto{
+		Name:   proto.String("Items"),
+		Method: []*descriptorpb.MethodDescriptorProto{methDesc},
+	}
+
+	reqMsg := &descriptor.Message{DescriptorProto: reqDesc}
+	reqField := &descriptor.Field{Message: reqMsg, FieldDescriptorProto: reqDesc.GetField()[0]}
+	reqMsg.Fields = []*descriptor.Field{reqField}
+
+	resMsg := &descriptor.Message{DescriptorProto: resDesc}
+	resField := &descriptor.Field{Message: resMsg, FieldDescriptorProto: resDesc.GetField()[0]}
+	resMsg.Fields = []*descriptor.Field{resField}
+
+	file := descriptor.File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			SourceCodeInfo: &descriptorpb.SourceCodeInfo{},
+			Package:        proto.String("example"),
+			Name:           proto.String("items.proto"),
+			MessageType:    []*descriptorpb.DescriptorProto{reqDesc, resDesc},
+			Service:        []*descriptorpb.ServiceDescriptorProto{svcDesc},
+			Options: &descriptorpb.FileOptions{
+				GoPackage: proto.String("github.com/grpc-ecosystem/grpc-gateway/runtime/internal/examplepb;example"),
+			},
+		},
+		GoPkg: descriptor.GoPackage{
+			Path: "example.com/path/to/example/example.pb",
+			Name: "example_pb",
+		},
+		Messages: []*descriptor.Message{reqMsg, resMsg},
+		Services: []*descriptor.Service{
+			{
+				ServiceDescriptorProto: svcDesc,
+				Methods: []*descriptor.Method{
+					{
+						MethodDescriptorProto: methDesc,
+						RequestType:           reqMsg,
+						ResponseType:          resMsg,
+						Bindings: []*descriptor.Binding{
+							{
+								Index:      0,
+								HTTPMethod: "GET",
+								PathTmpl: httprule.Template{
+									Version:  1,
+									OpCodes:  []int{0, 0},
+									Template: "/v1alpha2/{name=vaults/*/items/*}",
+								},
+								PathParams: []descriptor.Parameter{
+									{
+										FieldPath: descriptor.FieldPath{{Name: "name", Target: reqField}},
+										Target:    reqField,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	reg := descriptor.NewRegistry()
+	reg.SetUseJSONNamesForFields(true)
+	reg.SetUseSimplePathParams(true)
+	reg.SetStrictSimplePathParams(true)
+	if err := reg.Load(reqFromFile(&file)); err != nil {
+		t.Fatalf("failed to reg.Load(): %v", err)
+	}
+	_, err := applyTemplate(param{File: crossLinkFixture(&file), reg: reg})
+	if err == nil {
+		t.Fatal("applyTemplate() succeeded, want strict_simple_path_params validation error")
+	}
+	errMsg := err.Error()
+	for _, wantSubstr := range []string{
+		`missing description for path parameter "itemId"`,
+		`unused path_param "ghost_id" in binding_overrides`,
+		`unused path_param "valut_id" in openapiv2_operation.parameters.path_params`,
+		`binding_overrides key "/v1alpha2/{name=stale/path/*}" does not match any google.api.http binding`,
+	} {
+		if !strings.Contains(errMsg, wantSubstr) {
+			t.Errorf("error missing expected substring %q\nfull error:\n%s", wantSubstr, errMsg)
+		}
+	}
+}
+
 func TestRenderServicesWithColonInPath(t *testing.T) {
 	jsonSchema := &openapi_options.JSONSchema{
 		FieldConfiguration: &openapi_options.JSONSchema_FieldConfiguration{

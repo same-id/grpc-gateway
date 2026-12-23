@@ -207,6 +207,12 @@ type Registry struct {
 	// e.g. /v1/example/projects/{projectId}/locations/{locationId}/rest instead
 	// of /v1/{name=projects/*/locations/*}/rest.
 	useSimplePathParams bool
+
+	// strictSimplePathParams, if set alongside useSimplePathParams, fails
+	// generation when expanded path parameters are missing descriptions or when
+	// path_params / binding_overrides annotations do not match any binding or
+	// path parameter.
+	strictSimplePathParams bool
 }
 
 type repeatedFieldSeparator struct {
@@ -1104,4 +1110,14 @@ func (r *Registry) SetUseSimplePathParams(use bool) {
 // GetUseSimplePathParams returns useSimplePathParams
 func (r *Registry) GetUseSimplePathParams() bool {
 	return r.useSimplePathParams
+}
+
+// SetStrictSimplePathParams sets strictSimplePathParams
+func (r *Registry) SetStrictSimplePathParams(strict bool) {
+	r.strictSimplePathParams = strict
+}
+
+// GetStrictSimplePathParams returns strictSimplePathParams
+func (r *Registry) GetStrictSimplePathParams() bool {
+	return r.strictSimplePathParams
 }

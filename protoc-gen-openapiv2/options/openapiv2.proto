@@ -101,6 +101,10 @@ message Swagger {
   // extra functionality that is not covered by the standard OpenAPI Specification.
   // See: https://swagger.io/docs/specification/2-0/swagger-extensions/
   map<string, google.protobuf.Value> extensions = 15;
+  // Default path parameter metadata applied across operations when
+  // `use_simple_path_params` is enabled. Operation-level and binding-level
+  // definitions take precedence over these defaults.
+  repeated PathParameter path_params = 16;
 }
 
 // `Operation` is a representation of OpenAPI v2 specification's Operation object.
@@ -179,17 +183,61 @@ message Operation {
   // See: https://swagger.io/docs/specification/2-0/describing-parameters/
   // and https://swagger.io/specification/v2/#parameter-object.
   Parameters parameters = 14;
+  // Per-binding overrides, keyed by the `google.api.http` path template
+  // (e.g. "/v1alpha2/{name=vaults/*/policy/versions/*}") or
+  // "<HTTP_METHOD> <path template>" (e.g. "GET /v1alpha2/{parent=vaults/*}/addresses:resolve")
+  // when multiple bindings share the same path with different HTTP methods.
+  map<string, BindingOperation> binding_overrides = 15;
+}
+
+// `BindingOperation` overrides selected `Operation` fields for a single
+// `google.api.http` binding on an RPC.
+message BindingOperation {
+  // Overrides `Operation.summary` for this binding.
+  string summary = 1;
+  // Overrides `Operation.description` for this binding.
+  string description = 2;
+  // Overrides `Operation.operation_id` for this binding.
+  string operation_id = 3;
+  // Additional or overriding parameters for this binding.
+  Parameters parameters = 4;
 }
 
 // `Parameters` is a representation of OpenAPI v2 specification's parameters object.
 // Note: This technically breaks compatibility with the OpenAPI 2 definition structure as we only
-// allow header parameters to be set here since we do not want users specifying custom non-header
-// parameters beyond those inferred from the Protobuf schema.
+// allow header parameters and path parameter metadata overrides to be set here since we do not
+// want users specifying custom non-header parameters beyond those inferred from the Protobuf schema.
 // See: https://swagger.io/specification/v2/#parameter-object
 message Parameters {
   // `Headers` is one or more HTTP header parameter.
   // See: https://swagger.io/docs/specification/2-0/describing-parameters/#header-parameters
   repeated HeaderParameter headers = 1;
+  // `PathParams` defines documentation and metadata overrides for path parameters
+  // expanded when `use_simple_path_params` is enabled.
+  repeated PathParameter path_params = 2;
+}
+
+// `PathParameter` defines documentation and metadata overrides for a path
+// parameter (such as `{vaultId}` expanded from `vaults/*` when
+// `use_simple_path_params` is enabled).
+message PathParameter {
+  // The path parameter name to match. Matches either the inferred snake_case
+  // name (e.g. "vault_id") or camelCase JSON name (e.g. "vaultId").
+  string name = 1;
+  // Optional replacement parameter name emitted in the OpenAPI path and
+  // parameter list. When `json_names_for_fields` is true, snake_case names are
+  // converted to camelCase.
+  string rename = 2;
+  // A brief description of the path parameter. GFM syntax can be used for rich
+  // text representation.
+  string description = 3;
+  // An example value for the path parameter (emitted as `x-example` in
+  // OpenAPI v2).
+  string example = 4;
+  // A regular expression pattern constraint for the path parameter.
+  string pattern = 5;
+  // The extending format for the path parameter (e.g. "uuid").
+  string format = 6;
 }
 
 // `HeaderParameter` a HTTP header parameter.
