@@ -2248,6 +2248,17 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 							)
 							pathParamNames["{"+parameterString+"}"] = newPathSubparts
 						}
+					} else if reg.GetPreservePathParamTemplates() {
+						if tmplSubparts, ok := pathParamTemplateMap[parameterString]; ok && tmplSubparts != "" && tmplSubparts != "*" {
+							pathParamNames["{"+parameterString+"}"] = "{" + parameterString + "=" + tmplSubparts + "}"
+						} else if fc != nil {
+							pathParamName := fc.GetPathParamName()
+							if pathParamName != "" && pathParamName != parameterString {
+								renamedParam, _, _ := strings.Cut(pathParamName, "=")
+								pathParamNames["{"+parameterString+"}"] = "{" + pathParamName + "}"
+								parameterString = renamedParam
+							}
+						}
 					} else if fc != nil {
 						pathParamName := fc.GetPathParamName()
 						if pathParamName != "" && pathParamName != parameterString {
@@ -2860,6 +2871,10 @@ func renderServices(services []*descriptor.Service, paths *openapiPathsObject, r
 					}
 				}
 
+				if reg.GetCleanOperationSummaries() && strings.TrimSpace(operationObject.Summary) == "" {
+					operationObject.Summary = meth.GetName()
+				}
+
 				switch b.HTTPMethod {
 				case "DELETE":
 					pathItemObject.Delete = operationObject
@@ -3347,6 +3362,10 @@ func applyTemplate(p param) (*openapiSwaggerObject, error) {
 		s.Tags = mergeTags(s.Tags, tags)
 	}
 
+	if p.reg.GetOmitUnusedTags() {
+		s.Tags = pruneUnusedTags(s.Tags, s.Paths)
+	}
+
 	// Finally add any references added by users that aren't
 	// otherwise rendered.
 	if err := addCustomRefs(s.Definitions, p.reg, customRefs); err != nil {
@@ -3399,6 +3418,42 @@ func mergeTags(existingTags []openapiTagObject, tags []openapiTagObject) []opena
 		}
 	}
 	return existingTags
+}
+
+func pruneUnusedTags(tags []openapiTagObject, paths openapiPathsObject) []openapiTagObject {
+	if len(tags) == 0 {
+		return tags
+	}
+	usedTags := make(map[string]bool)
+	for _, pathData := range paths {
+		item := pathData.PathItemObject
+		for _, op := range []*openapiOperationObject{
+			item.Get,
+			item.Put,
+			item.Post,
+			item.Delete,
+			item.Options,
+			item.Head,
+			item.Patch,
+		} {
+			if op == nil {
+				continue
+			}
+			for _, t := range op.Tags {
+				usedTags[t] = true
+			}
+		}
+	}
+	var filtered []openapiTagObject
+	for _, tag := range tags {
+		if usedTags[tag.Name] ||
+			strings.TrimSpace(tag.Description) != "" ||
+			tag.ExternalDocs != nil ||
+			len(tag.extensions) > 0 {
+			filtered = append(filtered, tag)
+		}
+	}
+	return filtered
 }
 
 func processExtensions(inputExts map[string]*structpb.Value) ([]extension, error) {
@@ -3690,7 +3745,10 @@ func updateOpenAPIDataFromComments(reg *descriptor.Registry, swaggerObject inter
 	if summaryValue.CanSet() {
 		summary := strings.TrimSpace(paragraphs[0])
 		description := strings.TrimSpace(strings.Join(paragraphs[1:], paragraphDeliminator))
-		if !usingTitle || (len(summary) > 0 && summary[len(summary)-1] != '.') {
+		summaryIsProse := len(summary) > 0 && (summary[len(summary)-1] == '.' || strings.Contains(summary, "\n") || strings.Contains(summary, ". "))
+		useFirstParaAsSummary := (!usingTitle && (!reg.GetCleanOperationSummaries() || !summaryIsProse)) ||
+			(usingTitle && len(summary) > 0 && summary[len(summary)-1] != '.')
+		if useFirstParaAsSummary {
 			// overrides the schema value only if it's empty
 			// keep the comment precedence when updating the package definition
 			if summaryValue.Len() == 0 || isPackageObject {

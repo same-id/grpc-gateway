@@ -59,6 +59,9 @@ var (
 	useWriteOnlyExtension           = flag.Bool("use_write_only_extension", false, "if sets the x-writeOnly extension if field is annotated as INPUT_ONLY.")
 	useSimplePathParams             = flag.Bool("use_simple_path_params", false, "if set, will use simple path params. e.g. /v1/example/projects/{projectId}/locations/{locationId}/rest instead of /v1/{name=projects/*/locations/*}/rest.")
 	strictSimplePathParams          = flag.Bool("strict_simple_path_params", false, "if set alongside use_simple_path_params, fails generation when expanded path parameters lack descriptions or when path_params / binding_overrides do not match any binding or parameter.")
+	omitUnusedTags                  = flag.Bool("omit_unused_tags", true, "if set, drops top-level tags that are not referenced by any emitted operation and have no description, externalDocs, or extensions.")
+	cleanOperationSummaries         = flag.Bool("clean_operation_summaries", false, "if set, treats prose first paragraphs in RPC comments as description rather than operation summary, and defaults empty operation summaries to the RPC method name.")
+	preservePathParamTemplates      = flag.Bool("preserve_path_param_templates", false, "if set when use_simple_path_params is false, preserves google.api.http path parameter patterns (e.g. {name=vaults/*/orders/*}) in emitted OpenAPI paths without requiring field_configuration.path_param_name.")
 
 	_ = flag.Bool("logtostderr", false, "Legacy glog compatibility. This flag is a no-op, you can safely remove it")
 )
@@ -191,6 +194,9 @@ func main() {
 	reg.SetUseWriteOnlyExtension(*useWriteOnlyExtension)
 	reg.SetUseSimplePathParams(*useSimplePathParams)
 	reg.SetStrictSimplePathParams(*strictSimplePathParams)
+	reg.SetOmitUnusedTags(*omitUnusedTags)
+	reg.SetCleanOperationSummaries(*cleanOperationSummaries)
+	reg.SetPreservePathParamTemplates(*preservePathParamTemplates)
 
 	if err := reg.SetRepeatedPathParamSeparator(*repeatedPathParamSeparator); err != nil {
 		emitError(err)

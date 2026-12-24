@@ -11370,6 +11370,491 @@ func TestRenderServicesStrictSimplePathParamsErrors(t *testing.T) {
 	}
 }
 
+func TestOmitUnusedTags(t *testing.T) {
+	reqDesc := &descriptorpb.DescriptorProto{Name: proto.String("Req")}
+	resDesc := &descriptorpb.DescriptorProto{Name: proto.String("Res")}
+
+	walletsMeth := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("ListWallets"),
+		InputType:  proto.String(".example.Req"),
+		OutputType: proto.String(".example.Res"),
+	}
+	walletsSvcOpts := new(descriptorpb.ServiceOptions)
+	proto.SetExtension(walletsSvcOpts, openapi_options.E_Openapiv2Tag, &openapi_options.Tag{Name: "Wallets"})
+	walletsSvcDesc := &descriptorpb.ServiceDescriptorProto{
+		Name:    proto.String("Wallets"),
+		Method:  []*descriptorpb.MethodDescriptorProto{walletsMeth},
+		Options: walletsSvcOpts,
+	}
+
+	policyMeth := &descriptorpb.MethodDescriptorProto{
+		Name:       proto.String("GetVaultPolicy"),
+		InputType:  proto.String(".example.Req"),
+		OutputType: proto.String(".example.Res"),
+	}
+	policySvcOpts := new(descriptorpb.ServiceOptions)
+	proto.SetExtension(policySvcOpts, openapi_options.E_Openapiv2Tag, &openapi_options.Tag{Name: "Policy"})
+	proto.SetExtension(policySvcOpts, visibility.E_ApiVisibility, &visibility.VisibilityRule{Restriction: "INTERNAL"})
+	policySvcDesc := &descriptorpb.ServiceDescriptorProto{
+		Name:    proto.String("Policies"),
+		Method:  []*descriptorpb.MethodDescriptorProto{policyMeth},
+		Options: policySvcOpts,
+	}
+
+	fileOpts := &descriptorpb.FileOptions{
+		GoPackage: proto.String("example.com/example;example"),
+	}
+	proto.SetExtension(fileOpts, openapi_options.E_Openapiv2Swagger, &openapi_options.Swagger{
+		Tags: []*openapi_options.Tag{
+			{Name: "Overview", Description: "Guide text"},
+			{Name: "Docs", ExternalDocs: &openapi_options.ExternalDocumentation{Url: "https://example.com"}},
+			{Name: "Custom", Extensions: map[string]*structpb.Value{"x-group": structpb.NewStringValue("meta")}},
+			{Name: "EmptyUnused"},
+			{Name: "Policy"},
+			{Name: "Wallets"},
+		},
+	})
+
+	buildFile := func() *descriptor.File {
+		reqMsg := &descriptor.Message{DescriptorProto: reqDesc}
+		resMsg := &descriptor.Message{DescriptorProto: resDesc}
+		f := descriptor.File{
+			FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+				Name:        proto.String("example.proto"),
+				Package:     proto.String("example"),
+				MessageType: []*descriptorpb.DescriptorProto{reqDesc, resDesc},
+				Service:     []*descriptorpb.ServiceDescriptorProto{walletsSvcDesc, policySvcDesc},
+				Options:     fileOpts,
+			},
+			GoPkg:    descriptor.GoPackage{Path: "example.com/example", Name: "example"},
+			Messages: []*descriptor.Message{reqMsg, resMsg},
+			Services: []*descriptor.Service{
+				{
+					ServiceDescriptorProto: walletsSvcDesc,
+					Methods: []*descriptor.Method{
+						{
+							MethodDescriptorProto: walletsMeth,
+							RequestType:           reqMsg,
+							ResponseType:          resMsg,
+							Bindings: []*descriptor.Binding{
+								{
+									Index:      0,
+									HTTPMethod: "GET",
+									PathTmpl:   httprule.Template{Version: 1, OpCodes: []int{0, 0}, Template: "/v1/wallets"},
+								},
+							},
+						},
+					},
+				},
+				{
+					ServiceDescriptorProto: policySvcDesc,
+					Methods: []*descriptor.Method{
+						{
+							MethodDescriptorProto: policyMeth,
+							RequestType:           reqMsg,
+							ResponseType:          resMsg,
+							Bindings: []*descriptor.Binding{
+								{
+									Index:      0,
+									HTTPMethod: "GET",
+									PathTmpl:   httprule.Template{Version: 1, OpCodes: []int{0, 0}, Template: "/v1/policy"},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		return crossLinkFixture(&f)
+	}
+
+	tagNames := func(tags []openapiTagObject) []string {
+		out := make([]string, len(tags))
+		for i, tag := range tags {
+			out[i] = tag.Name
+		}
+		return out
+	}
+
+	// Default (omit_unused_tags=true) with public visibility: drops EmptyUnused and Policy, keeps descriptive/referenced tags.
+	f1 := buildFile()
+	reg1 := descriptor.NewRegistry()
+	if err := reg1.Load(reqFromFile(f1)); err != nil {
+		t.Fatalf("reg1.Load() failed: %v", err)
+	}
+	res1, err := applyTemplate(param{File: f1, reg: reg1})
+	if err != nil {
+		t.Fatalf("applyTemplate() failed: %v", err)
+	}
+	wantPublic := []string{"Overview", "Docs", "Custom", "Wallets"}
+	if got := tagNames(res1.Tags); !reflect.DeepEqual(got, wantPublic) {
+		t.Errorf("public tags = %v, want %v", got, wantPublic)
+	}
+
+	// Default (omit_unused_tags=true) with INTERNAL visibility: Policy is referenced and kept in its declared order before Wallets.
+	f2 := buildFile()
+	reg2 := descriptor.NewRegistry()
+	reg2.SetVisibilityRestrictionSelectors([]string{"INTERNAL"})
+	if err := reg2.Load(reqFromFile(f2)); err != nil {
+		t.Fatalf("reg2.Load() failed: %v", err)
+	}
+	res2, err := applyTemplate(param{File: f2, reg: reg2})
+	if err != nil {
+		t.Fatalf("applyTemplate() failed: %v", err)
+	}
+	wantInternal := []string{"Overview", "Docs", "Custom", "Policy", "Wallets"}
+	if got := tagNames(res2.Tags); !reflect.DeepEqual(got, wantInternal) {
+		t.Errorf("internal tags = %v, want %v", got, wantInternal)
+	}
+
+	// Explicitly disabling omit_unused_tags keeps all tags including EmptyUnused and Policy.
+	f3 := buildFile()
+	reg3 := descriptor.NewRegistry()
+	reg3.SetOmitUnusedTags(false)
+	if err := reg3.Load(reqFromFile(f3)); err != nil {
+		t.Fatalf("reg3.Load() failed: %v", err)
+	}
+	res3, err := applyTemplate(param{File: f3, reg: reg3})
+	if err != nil {
+		t.Fatalf("applyTemplate() failed: %v", err)
+	}
+	wantAll := []string{"Overview", "Docs", "Custom", "EmptyUnused", "Policy", "Wallets"}
+	if got := tagNames(res3.Tags); !reflect.DeepEqual(got, wantAll) {
+		t.Errorf("omit_unused_tags=false tags = %v, want %v", got, wantAll)
+	}
+}
+
+func TestCleanOperationSummaries(t *testing.T) {
+	reqDesc := &descriptorpb.DescriptorProto{Name: proto.String("Req")}
+	resDesc := &descriptorpb.DescriptorProto{Name: proto.String("Res")}
+
+	explicitOpts := new(descriptorpb.MethodOptions)
+	proto.SetExtension(explicitOpts, openapi_options.E_Openapiv2Operation, &openapi_options.Operation{
+		Summary: "Explicit Override",
+	})
+
+	meths := []*descriptorpb.MethodDescriptorProto{
+		{Name: proto.String("NoComment"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
+		{Name: proto.String("ProseSentence"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
+		{Name: proto.String("MultiLineProse"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
+		{Name: proto.String("ShortTitle"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
+		{Name: proto.String("ExplicitSummary"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res"), Options: explicitOpts},
+	}
+	svcDesc := &descriptorpb.ServiceDescriptorProto{
+		Name:   proto.String("Canton"),
+		Method: meths,
+	}
+
+	sourceCodeInfo := &descriptorpb.SourceCodeInfo{
+		Location: []*descriptorpb.SourceCodeInfo_Location{
+			{
+				Path:            []int32{6, 0, 2, 1},
+				Span:            []int32{0, 0, 0},
+				LeadingComments: proto.String(" Lists the party's CIP-127 governance locks."),
+			},
+			{
+				Path:            []int32{6, 0, 2, 2},
+				Span:            []int32{0, 0, 0},
+				LeadingComments: proto.String(" Lists immutable snapshots. Default order is desc\n (latest first)"),
+			},
+			{
+				Path:            []int32{6, 0, 2, 3},
+				Span:            []int32{0, 0, 0},
+				LeadingComments: proto.String(" Custom Short Title\n\n Detailed endpoint description."),
+			},
+			{
+				Path:            []int32{6, 0, 2, 4},
+				Span:            []int32{0, 0, 0},
+				LeadingComments: proto.String(" Prose comment with explicit summary."),
+			},
+		},
+	}
+
+	reqMsg := &descriptor.Message{DescriptorProto: reqDesc}
+	resMsg := &descriptor.Message{DescriptorProto: resDesc}
+	var descMeths []*descriptor.Method
+	for i, md := range meths {
+		descMeths = append(descMeths, &descriptor.Method{
+			MethodDescriptorProto: md,
+			RequestType:           reqMsg,
+			ResponseType:          resMsg,
+			Bindings: []*descriptor.Binding{
+				{
+					Index:      0,
+					HTTPMethod: "GET",
+					PathTmpl:   httprule.Template{Version: 1, OpCodes: []int{0, 0}, Template: fmt.Sprintf("/v1/m%d", i)},
+				},
+			},
+		})
+	}
+	file := descriptor.File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			Name:           proto.String("example.proto"),
+			Package:        proto.String("example"),
+			MessageType:    []*descriptorpb.DescriptorProto{reqDesc, resDesc},
+			Service:        []*descriptorpb.ServiceDescriptorProto{svcDesc},
+			SourceCodeInfo: sourceCodeInfo,
+			Options:        &descriptorpb.FileOptions{GoPackage: proto.String("example.com/example;example")},
+		},
+		GoPkg:    descriptor.GoPackage{Path: "example.com/example", Name: "example"},
+		Messages: []*descriptor.Message{reqMsg, resMsg},
+		Services: []*descriptor.Service{{ServiceDescriptorProto: svcDesc, Methods: descMeths}},
+	}
+
+	reg := descriptor.NewRegistry()
+	reg.SetCleanOperationSummaries(true)
+	if err := reg.Load(reqFromFile(&file)); err != nil {
+		t.Fatalf("reg.Load() failed: %v", err)
+	}
+	res, err := applyTemplate(param{File: crossLinkFixture(&file), reg: reg})
+	if err != nil {
+		t.Fatalf("applyTemplate() failed: %v", err)
+	}
+
+	cases := []struct {
+		path        string
+		wantSummary string
+		wantDesc    string
+		wantOpID    string
+	}{
+		{
+			path:        "/v1/m0",
+			wantSummary: "NoComment",
+			wantDesc:    "",
+			wantOpID:    "Canton_NoComment",
+		},
+		{
+			path:        "/v1/m1",
+			wantSummary: "ProseSentence",
+			wantDesc:    "Lists the party's CIP-127 governance locks.",
+			wantOpID:    "Canton_ProseSentence",
+		},
+		{
+			path:        "/v1/m2",
+			wantSummary: "MultiLineProse",
+			wantDesc:    "Lists immutable snapshots. Default order is desc\n(latest first)",
+			wantOpID:    "Canton_MultiLineProse",
+		},
+		{
+			path:        "/v1/m3",
+			wantSummary: "Custom Short Title",
+			wantDesc:    "Detailed endpoint description.",
+			wantOpID:    "Canton_ShortTitle",
+		},
+		{
+			path:        "/v1/m4",
+			wantSummary: "Explicit Override",
+			wantDesc:    "Prose comment with explicit summary.",
+			wantOpID:    "Canton_ExplicitSummary",
+		},
+	}
+
+	for _, tc := range cases {
+		op := res.getPathItemObject(tc.path).Get
+		if op == nil {
+			t.Fatalf("missing GET %s", tc.path)
+		}
+		if op.Summary != tc.wantSummary {
+			t.Errorf("%s Summary = %q, want %q", tc.path, op.Summary, tc.wantSummary)
+		}
+		if op.Description != tc.wantDesc {
+			t.Errorf("%s Description = %q, want %q", tc.path, op.Description, tc.wantDesc)
+		}
+		if op.OperationID != tc.wantOpID {
+			t.Errorf("%s OperationID = %q, want %q", tc.path, op.OperationID, tc.wantOpID)
+		}
+	}
+}
+
+func TestPreservePathParamTemplates(t *testing.T) {
+	nestedNameField := &descriptorpb.FieldDescriptorProto{
+		Name:     proto.String("name"),
+		JsonName: proto.String("name"),
+		Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+		Number:   proto.Int32(1),
+	}
+	labelDesc := &descriptorpb.DescriptorProto{
+		Name:  proto.String("WalletLabel"),
+		Field: []*descriptorpb.FieldDescriptorProto{nestedNameField},
+	}
+
+	nameField := &descriptorpb.FieldDescriptorProto{
+		Name:     proto.String("name"),
+		JsonName: proto.String("name"),
+		Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+		Number:   proto.Int32(1),
+	}
+	idField := &descriptorpb.FieldDescriptorProto{
+		Name:     proto.String("id"),
+		JsonName: proto.String("id"),
+		Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+		Number:   proto.Int32(2),
+	}
+	walletLabelField := &descriptorpb.FieldDescriptorProto{
+		Name:     proto.String("wallet_label"),
+		JsonName: proto.String("walletLabel"),
+		Type:     descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(),
+		TypeName: proto.String(".example.WalletLabel"),
+		Number:   proto.Int32(3),
+	}
+	reqDesc := &descriptorpb.DescriptorProto{
+		Name:  proto.String("Req"),
+		Field: []*descriptorpb.FieldDescriptorProto{nameField, idField, walletLabelField},
+	}
+	resDesc := &descriptorpb.DescriptorProto{Name: proto.String("Res")}
+
+	labelMsg := &descriptor.Message{DescriptorProto: labelDesc}
+	labelNameTarget := &descriptor.Field{Message: labelMsg, FieldDescriptorProto: nestedNameField}
+	labelMsg.Fields = []*descriptor.Field{labelNameTarget}
+
+	reqMsg := &descriptor.Message{DescriptorProto: reqDesc}
+	nameTarget := &descriptor.Field{Message: reqMsg, FieldDescriptorProto: nameField}
+	idTarget := &descriptor.Field{Message: reqMsg, FieldDescriptorProto: idField}
+	wlTarget := &descriptor.Field{Message: reqMsg, FieldDescriptorProto: walletLabelField}
+	reqMsg.Fields = []*descriptor.Field{nameTarget, idTarget, wlTarget}
+	resMsg := &descriptor.Message{DescriptorProto: resDesc}
+
+	methOrder := &descriptorpb.MethodDescriptorProto{
+		Name: proto.String("GetOrder"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res"),
+	}
+	methPolicy := &descriptorpb.MethodDescriptorProto{
+		Name: proto.String("GetPolicy"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res"),
+	}
+	methBare := &descriptorpb.MethodDescriptorProto{
+		Name: proto.String("GetBare"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res"),
+	}
+	methUpdate := &descriptorpb.MethodDescriptorProto{
+		Name: proto.String("UpdateLabel"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res"),
+	}
+	svcDesc := &descriptorpb.ServiceDescriptorProto{
+		Name:   proto.String("Orders"),
+		Method: []*descriptorpb.MethodDescriptorProto{methOrder, methPolicy, methBare, methUpdate},
+	}
+
+	file := descriptor.File{
+		FileDescriptorProto: &descriptorpb.FileDescriptorProto{
+			Name:        proto.String("example.proto"),
+			Package:     proto.String("example"),
+			MessageType: []*descriptorpb.DescriptorProto{labelDesc, reqDesc, resDesc},
+			Service:     []*descriptorpb.ServiceDescriptorProto{svcDesc},
+			Options:     &descriptorpb.FileOptions{GoPackage: proto.String("example.com/example;example")},
+		},
+		GoPkg:    descriptor.GoPackage{Path: "example.com/example", Name: "example"},
+		Messages: []*descriptor.Message{labelMsg, reqMsg, resMsg},
+		Services: []*descriptor.Service{
+			{
+				ServiceDescriptorProto: svcDesc,
+				Methods: []*descriptor.Method{
+					{
+						MethodDescriptorProto: methOrder,
+						RequestType:           reqMsg,
+						ResponseType:          resMsg,
+						Bindings: []*descriptor.Binding{
+							{
+								Index:      0,
+								HTTPMethod: "GET",
+								PathTmpl:   httprule.Template{Version: 1, OpCodes: []int{0, 0}, Template: "/v1alpha2/{name=vaults/*/liquidityOrders/*}"},
+								PathParams: []descriptor.Parameter{{FieldPath: descriptor.FieldPath{{Name: "name", Target: nameTarget}}, Target: nameTarget}},
+							},
+						},
+					},
+					{
+						MethodDescriptorProto: methPolicy,
+						RequestType:           reqMsg,
+						ResponseType:          resMsg,
+						Bindings: []*descriptor.Binding{
+							{
+								Index:      0,
+								HTTPMethod: "GET",
+								PathTmpl:   httprule.Template{Version: 1, OpCodes: []int{0, 0}, Template: "/v1alpha2/{name=vaults/*/policy/versions/*}"},
+								PathParams: []descriptor.Parameter{{FieldPath: descriptor.FieldPath{{Name: "name", Target: nameTarget}}, Target: nameTarget}},
+							},
+							{
+								Index:      1,
+								HTTPMethod: "GET",
+								PathTmpl:   httprule.Template{Version: 1, OpCodes: []int{0, 0}, Template: "/v1alpha2/{name=vaults/*/policy}"},
+								PathParams: []descriptor.Parameter{{FieldPath: descriptor.FieldPath{{Name: "name", Target: nameTarget}}, Target: nameTarget}},
+							},
+						},
+					},
+					{
+						MethodDescriptorProto: methBare,
+						RequestType:           reqMsg,
+						ResponseType:          resMsg,
+						Bindings: []*descriptor.Binding{
+							{
+								Index:      0,
+								HTTPMethod: "GET",
+								PathTmpl:   httprule.Template{Version: 1, OpCodes: []int{0, 0}, Template: "/v1alpha2/items/{id=*}"},
+								PathParams: []descriptor.Parameter{{FieldPath: descriptor.FieldPath{{Name: "id", Target: idTarget}}, Target: idTarget}},
+							},
+						},
+					},
+					{
+						MethodDescriptorProto: methUpdate,
+						RequestType:           reqMsg,
+						ResponseType:          resMsg,
+						Bindings: []*descriptor.Binding{
+							{
+								Index:      0,
+								HTTPMethod: "PATCH",
+								PathTmpl:   httprule.Template{Version: 1, OpCodes: []int{0, 0}, Template: "/v1alpha2/{wallet_label.name=vaults/*/walletLabels/*}"},
+								PathParams: []descriptor.Parameter{
+									{
+										FieldPath: descriptor.FieldPath{
+											{Name: "wallet_label", Target: wlTarget},
+											{Name: "name", Target: labelNameTarget},
+										},
+										Target: labelNameTarget,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	reg := descriptor.NewRegistry()
+	reg.SetUseJSONNamesForFields(true)
+	reg.SetPreservePathParamTemplates(true)
+	if err := reg.Load(reqFromFile(&file)); err != nil {
+		t.Fatalf("reg.Load() failed: %v", err)
+	}
+	res, err := applyTemplate(param{File: crossLinkFixture(&file), reg: reg})
+	if err != nil {
+		t.Fatalf("applyTemplate() failed: %v", err)
+	}
+
+	wantPaths := map[string]struct {
+		method    string
+		paramName string
+	}{
+		"/v1alpha2/{name=vaults/*/liquidityOrders/*}":          {method: "GET", paramName: "name"},
+		"/v1alpha2/{name=vaults/*/policy/versions/*}":          {method: "GET", paramName: "name"},
+		"/v1alpha2/{name=vaults/*/policy}":                     {method: "GET", paramName: "name"},
+		"/v1alpha2/items/{id}":                                 {method: "GET", paramName: "id"},
+		"/v1alpha2/{walletLabel.name=vaults/*/walletLabels/*}": {method: "PATCH", paramName: "walletLabel.name"},
+	}
+
+	for path, want := range wantPaths {
+		item := res.getPathItemObject(path)
+		var op *openapiOperationObject
+		if want.method == "GET" {
+			op = item.Get
+		} else {
+			op = item.Patch
+		}
+		if op == nil {
+			t.Fatalf("missing %s %s; got paths: %v", want.method, path, GetPaths(res))
+		}
+		if len(op.Parameters) == 0 || op.Parameters[0].Name != want.paramName {
+			t.Errorf("%s %s path param = %+v, want Name=%q", want.method, path, op.Parameters, want.paramName)
+		}
+	}
+}
+
 func TestRenderServicesWithColonInPath(t *testing.T) {
 	jsonSchema := &openapi_options.JSONSchema{
 		FieldConfiguration: &openapi_options.JSONSchema_FieldConfiguration{

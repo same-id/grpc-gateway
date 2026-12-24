@@ -86,7 +86,10 @@ def _run_proto_gen_openapi(
         ignore_go_package_option,
         use_write_only_extension,
         use_simple_path_params,
-        strict_simple_path_params):
+        strict_simple_path_params,
+        omit_unused_tags,
+        clean_operation_summaries,
+        preserve_path_param_templates):
     args = actions.args()
 
     args.add("--plugin", "protoc-gen-openapiv2=%s" % protoc_gen_openapiv2.path)
@@ -187,6 +190,15 @@ def _run_proto_gen_openapi(
 
     if strict_simple_path_params:
         args.add("--openapiv2_opt", "strict_simple_path_params=true")
+
+    if not omit_unused_tags:
+        args.add("--openapiv2_opt", "omit_unused_tags=false")
+
+    if clean_operation_summaries:
+        args.add("--openapiv2_opt", "clean_operation_summaries=true")
+
+    if preserve_path_param_templates:
+        args.add("--openapiv2_opt", "preserve_path_param_templates=true")
 
     args.add("--openapiv2_opt", "repeated_path_param_separator=%s" % repeated_path_param_separator)
 
@@ -305,6 +317,9 @@ def _proto_gen_openapi_impl(ctx):
                     use_write_only_extension = ctx.attr.use_write_only_extension,
                     use_simple_path_params = ctx.attr.use_simple_path_params,
                     strict_simple_path_params = ctx.attr.strict_simple_path_params,
+                    omit_unused_tags = ctx.attr.omit_unused_tags,
+                    clean_operation_summaries = ctx.attr.clean_operation_summaries,
+                    preserve_path_param_templates = ctx.attr.preserve_path_param_templates,
                 ),
             ),
         ),
@@ -527,6 +542,27 @@ protoc_gen_openapiv2 = rule(
             doc = "if set alongside use_simple_path_params, fails generation" +
                   " when expanded path parameters lack descriptions or when" +
                   " path_params / binding_overrides do not match.",
+        ),
+        "omit_unused_tags": attr.bool(
+            default = True,
+            mandatory = False,
+            doc = "if set, drops top-level tags that are not referenced by" +
+                  " any emitted operation and have no description," +
+                  " externalDocs, or extensions.",
+        ),
+        "clean_operation_summaries": attr.bool(
+            default = False,
+            mandatory = False,
+            doc = "if set, treats prose first paragraphs in RPC comments as" +
+                  " description rather than operation summary, and defaults" +
+                  " empty operation summaries to the RPC method name.",
+        ),
+        "preserve_path_param_templates": attr.bool(
+            default = False,
+            mandatory = False,
+            doc = "if set when use_simple_path_params is false, preserves" +
+                  " google.api.http path parameter patterns in emitted" +
+                  " OpenAPI paths without requiring path_param_name.",
         ),
         "_protoc": attr.label(
             default = "@com_google_protobuf//:protoc",

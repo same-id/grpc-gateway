@@ -213,6 +213,22 @@ type Registry struct {
 	// path_params / binding_overrides annotations do not match any binding or
 	// path parameter.
 	strictSimplePathParams bool
+
+	// omitUnusedTags, if set, drops top-level tags that are not referenced by
+	// any emitted operation and have no description, externalDocs, or extensions.
+	omitUnusedTags bool
+
+	// cleanOperationSummaries, if set, treats prose first paragraphs (ending in
+	// '.', containing '. ', or spanning multiple lines) as description rather
+	// than operation summary, and defaults empty operation summaries to the RPC
+	// method name.
+	cleanOperationSummaries bool
+
+	// preservePathParamTemplates, if set when useSimplePathParams is false,
+	// preserves google.api.http path parameter patterns (e.g.
+	// {name=vaults/*/orders/*}) in emitted OpenAPI paths directly from the HTTP
+	// binding template without requiring field_configuration.path_param_name.
+	preservePathParamTemplates bool
 }
 
 type repeatedFieldSeparator struct {
@@ -249,6 +265,7 @@ func NewRegistry() *Registry {
 		fieldOptions:   make(map[string]*options.JSONSchema),
 		annotationMap:  make(map[annotationIdentifier]struct{}),
 		recursiveDepth: 1000,
+		omitUnusedTags: true,
 	}
 }
 
@@ -1120,4 +1137,34 @@ func (r *Registry) SetStrictSimplePathParams(strict bool) {
 // GetStrictSimplePathParams returns strictSimplePathParams
 func (r *Registry) GetStrictSimplePathParams() bool {
 	return r.strictSimplePathParams
+}
+
+// SetOmitUnusedTags sets omitUnusedTags
+func (r *Registry) SetOmitUnusedTags(omit bool) {
+	r.omitUnusedTags = omit
+}
+
+// GetOmitUnusedTags returns omitUnusedTags
+func (r *Registry) GetOmitUnusedTags() bool {
+	return r.omitUnusedTags
+}
+
+// SetCleanOperationSummaries sets cleanOperationSummaries
+func (r *Registry) SetCleanOperationSummaries(clean bool) {
+	r.cleanOperationSummaries = clean
+}
+
+// GetCleanOperationSummaries returns cleanOperationSummaries
+func (r *Registry) GetCleanOperationSummaries() bool {
+	return r.cleanOperationSummaries
+}
+
+// SetPreservePathParamTemplates sets preservePathParamTemplates
+func (r *Registry) SetPreservePathParamTemplates(preserve bool) {
+	r.preservePathParamTemplates = preserve
+}
+
+// GetPreservePathParamTemplates returns preservePathParamTemplates
+func (r *Registry) GetPreservePathParamTemplates() bool {
+	return r.preservePathParamTemplates
 }
