@@ -11536,8 +11536,8 @@ func TestCleanOperationSummaries(t *testing.T) {
 	meths := []*descriptorpb.MethodDescriptorProto{
 		{Name: proto.String("NoComment"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
 		{Name: proto.String("ProseSentence"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
-		{Name: proto.String("MultiLineProse"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
-		{Name: proto.String("ShortTitle"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
+		{Name: proto.String("ColonLeadIn"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
+		{Name: proto.String("LegacyHeader"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res")},
 		{Name: proto.String("ExplicitSummary"), InputType: proto.String(".example.Req"), OutputType: proto.String(".example.Res"), Options: explicitOpts},
 	}
 	svcDesc := &descriptorpb.ServiceDescriptorProto{
@@ -11555,12 +11555,12 @@ func TestCleanOperationSummaries(t *testing.T) {
 			{
 				Path:            []int32{6, 0, 2, 2},
 				Span:            []int32{0, 0, 0},
-				LeadingComments: proto.String(" Lists immutable snapshots. Default order is desc\n (latest first)"),
+				LeadingComments: proto.String(" Whether the console home dashboard is enabled for the vault:\n\n - Option A\n - Option B"),
 			},
 			{
 				Path:            []int32{6, 0, 2, 3},
 				Span:            []int32{0, 0, 0},
-				LeadingComments: proto.String(" Custom Short Title\n\n Detailed endpoint description."),
+				LeadingComments: proto.String(" LegacyHeader\n\n Detailed endpoint description."),
 			},
 			{
 				Path:            []int32{6, 0, 2, 4},
@@ -11631,15 +11631,15 @@ func TestCleanOperationSummaries(t *testing.T) {
 		},
 		{
 			path:        "/v1/m2",
-			wantSummary: "MultiLineProse",
-			wantDesc:    "Lists immutable snapshots. Default order is desc\n(latest first)",
-			wantOpID:    "Canton_MultiLineProse",
+			wantSummary: "ColonLeadIn",
+			wantDesc:    "Whether the console home dashboard is enabled for the vault:\n\n- Option A\n- Option B",
+			wantOpID:    "Canton_ColonLeadIn",
 		},
 		{
 			path:        "/v1/m3",
-			wantSummary: "Custom Short Title",
+			wantSummary: "LegacyHeader",
 			wantDesc:    "Detailed endpoint description.",
-			wantOpID:    "Canton_ShortTitle",
+			wantOpID:    "Canton_LegacyHeader",
 		},
 		{
 			path:        "/v1/m4",

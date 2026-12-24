@@ -3740,15 +3740,30 @@ func updateOpenAPIDataFromComments(reg *descriptor.Registry, swaggerObject inter
 
 	paragraphs := strings.Split(comment, paragraphDeliminator)
 
+	// When clean_operation_summaries is enabled for operations, comments always
+	// populate description and never override summary (explicit
+	// openapiv2_operation.summary / binding_overrides still win; otherwise
+	// summary defaults to the RPC method name). A redundant first paragraph
+	// equal to the method name is stripped so existing two-paragraph comments
+	// don't repeat the RPC name in description.
+	if !usingTitle && reg.GetCleanOperationSummaries() {
+		if meth, ok := data.(*descriptor.Method); ok && len(paragraphs) > 0 && strings.TrimSpace(paragraphs[0]) == meth.GetName() {
+			paragraphs = paragraphs[1:]
+		}
+		if descriptionValue.CanSet() {
+			if descriptionValue.Len() == 0 || isPackageObject {
+				descriptionValue.Set(reflect.ValueOf(strings.TrimSpace(strings.Join(paragraphs, paragraphDeliminator))))
+			}
+			return nil
+		}
+	}
+
 	// If there is a summary (or summary-equivalent) and it's empty, use the first
 	// paragraph as summary, and the rest as description.
 	if summaryValue.CanSet() {
 		summary := strings.TrimSpace(paragraphs[0])
 		description := strings.TrimSpace(strings.Join(paragraphs[1:], paragraphDeliminator))
-		summaryIsProse := len(summary) > 0 && (summary[len(summary)-1] == '.' || strings.Contains(summary, "\n") || strings.Contains(summary, ". "))
-		useFirstParaAsSummary := (!usingTitle && (!reg.GetCleanOperationSummaries() || !summaryIsProse)) ||
-			(usingTitle && len(summary) > 0 && summary[len(summary)-1] != '.')
-		if useFirstParaAsSummary {
+		if !usingTitle || (len(summary) > 0 && summary[len(summary)-1] != '.') {
 			// overrides the schema value only if it's empty
 			// keep the comment precedence when updating the package definition
 			if summaryValue.Len() == 0 || isPackageObject {

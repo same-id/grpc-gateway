@@ -553,9 +553,9 @@ protoc_gen_openapiv2 = rule(
         "clean_operation_summaries": attr.bool(
             default = False,
             mandatory = False,
-            doc = "if set, treats prose first paragraphs in RPC comments as" +
-                  " description rather than operation summary, and defaults" +
-                  " empty operation summaries to the RPC method name.",
+            doc = "if set, routes RPC comments exclusively to operation" +
+                  " description and defaults operation summary to the RPC" +
+                  " method name unless explicitly set in openapiv2_operation.",
         ),
         "preserve_path_param_templates": attr.bool(
             default = False,

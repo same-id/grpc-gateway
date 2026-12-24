@@ -218,10 +218,10 @@ type Registry struct {
 	// any emitted operation and have no description, externalDocs, or extensions.
 	omitUnusedTags bool
 
-	// cleanOperationSummaries, if set, treats prose first paragraphs (ending in
-	// '.', containing '. ', or spanning multiple lines) as description rather
-	// than operation summary, and defaults empty operation summaries to the RPC
-	// method name.
+	// cleanOperationSummaries, if set, routes RPC leading comments exclusively
+	// to operation description (stripping a redundant leading paragraph equal to
+	// the RPC method name) and defaults operation summary to the RPC method name
+	// unless explicitly overridden via openapiv2_operation / binding_overrides.
 	cleanOperationSummaries bool
 
 	// preservePathParamTemplates, if set when useSimplePathParams is false,
